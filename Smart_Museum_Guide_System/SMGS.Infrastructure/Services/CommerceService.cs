@@ -124,17 +124,45 @@ public partial class CommerceService(ApplicationDbContext db,
         if (r.VisitDate < LocalToday() || r.VisitDate > LocalToday().AddYears(1)) throw new CommerceException("Ngày tham quan phải từ hôm nay đến tối đa 1 năm tới.");
         EnsureBookingUsable(r.VisitDate, quantity.HasValue ? Math.Min(24, p.ValidityHours.Value) : p.ValidityHours.Value);
         if (!await db.Museums.AnyAsync(m => m.Id == p.MuseumId && m.IsActive)) throw new CommerceException("Bảo tàng ngừng hoạt động.", 409);
+        var digitalAmount = p.Kind == "digital" ? p.Price : 0m;
+        await using var voucherTransaction = r.VoucherId.HasValue ? await db.Database.BeginTransactionAsync() : null;
+        RedeemedVoucher? voucher = null;
+        if (r.VoucherId is long voucherId)
+        {
+            await ExperienceAccess.LockUser(db, buyer);
+            voucher = await db.Set<RedeemedVoucher>().SingleOrDefaultAsync(v => v.Id == voucherId && v.UserId == buyer)
+                ?? throw new CommerceException("Không tìm thấy voucher của bạn.", 404);
+            if (voucher.OrderId is Guid existingOrderId)
+            {
+                if (r.CheckoutRequestId is Guid operationId && operationId != Guid.Empty && voucher.CheckoutRequestId == operationId)
+                {
+                    var existing = await db.PurchaseOrders.AsNoTracking().SingleAsync(x => x.Id == existingOrderId);
+                    return Map(existing) with { VoucherDiscount = voucher.DiscountAmount };
+                }
+                throw new CommerceException("Voucher đã được dùng cho một đơn hàng.", 409);
+            }
+            voucher.DiscountAmount = VoucherService.Discount(voucher, p.MuseumId, p.Currency, ticketAmount, digitalAmount);
+            if (voucher.Target == "ticket") ticketAmount -= voucher.DiscountAmount;
+            else digitalAmount -= voucher.DiscountAmount;
+        }
         var o = new PurchaseOrder { BuyerId = buyer, MuseumId = p.MuseumId, ProductId = p.Id, ProductName = p.Name,
             ProductKind = digitalProductId.HasValue ? CombinedKind : p.Kind,
-            Amount = ticketAmount + (p.Kind == "digital" ? p.Price : 0m), Currency = p.Currency,
+            Amount = ticketAmount + digitalAmount, Currency = p.Currency,
             Seats = p.Kind == "digital" ? p.Seats : quantity!.Value, ValidityHours = p.ValidityHours.Value,
             VisitDate = r.VisitDate, ResourceIdsJson = p.ResourceIdsJson,
             BuyerName = r.BuyerName.Trim(), BuyerDetailsJson = JsonSerializer.Serialize(r.BuyerDetails) };
         db.PurchaseOrders.Add(o);
+        if (voucher is not null)
+        {
+            voucher.OrderId = o.Id;
+            voucher.CheckoutRequestId = r.CheckoutRequestId;
+        }
         if (quantity.HasValue)
             db.Set<AdmissionTicket>().Add(new AdmissionTicket { OrderId = o.Id, Quantity = quantity.Value,
                 Amount = ticketAmount, Code = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)) });
-        await db.SaveChangesAsync(); return Map(o);
+        await db.SaveChangesAsync();
+        if (voucherTransaction is not null) await voucherTransaction.CommitAsync();
+        return Map(o) with { VoucherDiscount = voucher?.DiscountAmount ?? 0 };
     }
 
     public async Task<IReadOnlyList<OrderResponse>> Orders(Guid buyer, int page, int pageSize) =>
@@ -212,6 +240,13 @@ public partial class CommerceService(ApplicationDbContext db,
         {
             refund = Math.Min(order.Amount, Math.Max(0, walletPaid));
             order.RefundedAmount = refund;
+            var voucher = await db.Set<RedeemedVoucher>().SingleOrDefaultAsync(v => v.OrderId == order.Id);
+            if (voucher is not null)
+            {
+                voucher.OrderId = null;
+                voucher.CheckoutRequestId = null;
+                voucher.DiscountAmount = 0;
+            }
         }
         if (refund > 0)
             db.WalletTransactions.Add(new WalletTransaction

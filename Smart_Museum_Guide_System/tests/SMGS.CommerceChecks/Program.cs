@@ -66,6 +66,9 @@ Check(typeof(NotificationsController).IsDefined(typeof(AuthorizeAttribute))
 foreach (var method in new[] { "GetMine", "GetUnreadCount", "MarkAsRead", "MarkAllAsRead", "Delete" })
     Check(typeof(NotificationsController).GetMethod(method) is not null, $"NotificationsController.{method} exists.");
 Console.WriteLine("SePay signature, endpoint and NotificationsController checks passed.");
+foreach (var action in new[] { nameof(VouchersController.Manage), nameof(VouchersController.Create), nameof(VouchersController.Update) })
+    Check(typeof(VouchersController).GetMethod(action)!.GetCustomAttribute<AuthorizeAttribute>()?.Roles == RoleNames.Admin,
+        "Only admins can change voucher offers.");
 if (!args.Contains("--database")) return;
 
 var api = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../SMGS.API"));
@@ -106,6 +109,55 @@ try
     await Fails(async () => await Run(s => s.ConfigureProduct(museum.Id, null, new() { Name = "Unconfirmed", Price = 100, ResourceIds = [digital.Id], IsActive = true }, staff, false)), 400);
     var product = await Run(s => s.ConfigureProduct(museum.Id, null, new() { Name = "Group digital service", Price = 100,
         Seats = 3, ValidityHours = 24, ResourceIds = [digital.Id], IsActive = true }, staff, false));
+    if (args.Contains("--vouchers"))
+    {
+        var voucherService = new VoucherService(setup);
+        await Fails(() => voucherService.Save(null, new("Vé không rõ phạm vi", "ticket", null, "percent", 20, 25)), 400);
+        await Fails(() => voucherService.Save(null, new("Vượt mức giảm", "digital", null, "percent", 101, 25)), 400);
+        var ticketOffer = await voucherService.Save(null, new("Giảm 20% vé", "ticket", museum.Id, "percent", 20, 50));
+        var digitalOffer = await voucherService.Save(null, new("Giảm 10.000 đồng", "digital", null, "fixed", 10000, 25));
+        await Fails(() => voucherService.Redeem(ticketOffer.Id, Guid.NewGuid(), stranger), 409);
+        setup.Add(new PointTransaction { UserId = owner, Points = 75, Reason = "test", RefType = "test", RefId = 1, CreatedAt = DateTime.UtcNow });
+        await setup.SaveChangesAsync();
+        var requestId = Guid.NewGuid();
+        async Task<RedeemedVoucher> RedeemTicket()
+        {
+            await using var context = Open();
+            return await new VoucherService(context).Redeem(ticketOffer.Id, requestId, owner);
+        }
+        var redemptionResults = await Task.WhenAll(RedeemTicket(), RedeemTicket());
+        Check(redemptionResults[0].Id == redemptionResults[1].Id, "Concurrent retries use one voucher and one point debit.");
+        var ticketVoucher = redemptionResults[0];
+        var digitalVoucher = await voucherService.Redeem(digitalOffer.Id, Guid.NewGuid(), owner);
+        Check(await setup.Set<PointTransaction>().Where(t => t.UserId == owner).SumAsync(t => t.Points) == 0,
+            "Voucher redemptions debit the configured point costs.");
+        var visitDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2));
+        var admission = await Run(s => s.SaveAdmissionOffer(museum.Id, null, new() { Name = "Vé", Price = 50000, IsActive = true }, staff, false));
+        var combined = new AdmissionOrderRequest
+        {
+            ProductId = admission.Id, Quantity = 1, DigitalProductId = product.Id, BuyerName = "Buyer",
+            VisitDate = visitDate, VoucherId = ticketVoucher.Id, CheckoutRequestId = Guid.NewGuid()
+        };
+        await Fails(() => Run(s => s.CreateAdmissionOrder(museum.Id, combined, stranger)), 404);
+        var combinedOrder = await Run(s => s.CreateAdmissionOrder(museum.Id, combined, owner));
+        var components = await Run(s => s.AdmissionDetails(combinedOrder.Id, owner));
+        Check(combinedOrder.Amount == 40100 && combinedOrder.VoucherDiscount == 10000
+            && components.TicketAmount == 40000 && components.DigitalAmount == 100,
+            "20 percent applies only to the ticket component in a combined order.");
+        Check((await Run(s => s.CreateAdmissionOrder(museum.Id, combined, owner))).Id == combinedOrder.Id,
+            "Retrying checkout after a lost response returns the same discounted order.");
+        combined.CheckoutRequestId = Guid.NewGuid();
+        await Fails(() => Run(s => s.CreateAdmissionOrder(museum.Id, combined, owner)), 409);
+        await Run(s => s.CancelOrder(combinedOrder.Id, owner));
+        Check((await voucherService.Mine(owner)).Any(v => v.Id == ticketVoucher.Id), "Unpaid cancellation returns the voucher.");
+        combined.VoucherId = digitalVoucher.Id;
+        var digitalOrder = await Run(s => s.CreateAdmissionOrder(museum.Id, combined, owner));
+        components = await Run(s => s.AdmissionDetails(digitalOrder.Id, owner));
+        Check(digitalOrder.Amount == 50000 && components.TicketAmount == 50000 && components.DigitalAmount == 0,
+            "Fixed digital discount is capped at the service subtotal and never reduces ticket money.");
+        Console.WriteLine("Voucher integration checks passed.");
+        return;
+    }
     var order = await Run(s => s.CreateOrder(new() { ProductId = product.Id, BuyerName = "Buyer", BuyerDetails = new() { ["email"] = "buyer@example.test" } }, owner));
     Check(!await Run(s => s.CanReadArtifact(artifact.Id, owner)), "Unpaid order grants no access.");
     var first = await Run(s => s.StartPayment(order.Id, owner));

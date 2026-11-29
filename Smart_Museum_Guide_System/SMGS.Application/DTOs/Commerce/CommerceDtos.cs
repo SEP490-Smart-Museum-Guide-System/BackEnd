@@ -26,6 +26,8 @@ public class ProductRequest
 
 public class OrderRequest
 {
+    [Range(typeof(long), "1", "9223372036854775807")] public long? VoucherId { get; set; }
+    public Guid? CheckoutRequestId { get; set; }
     [Range(1, int.MaxValue)] public int ProductId { get; set; }
     public DateOnly VisitDate { get; set; }
     [Required, StringLength(200, MinimumLength = 1)] public string BuyerName { get; set; } = "";
@@ -49,7 +51,10 @@ public record ProductResponse(int Id, int MuseumId, string Name, string Kind, de
     string Currency, int Seats, int? ValidityHours, int[] ResourceIds, bool IsActive);
 public record OrderResponse(Guid Id, int MuseumId, string ProductName, string ProductKind, decimal Amount,
     string Currency, int Seats, int ValidityHours, DateOnly VisitDate, int[] ResourceIds, string BuyerName,
-    Dictionary<string, string> BuyerDetails, string Status, DateTime CreatedAt, DateTime? PaidAt, DateTime? ExpiresAt);
+    Dictionary<string, string> BuyerDetails, string Status, DateTime CreatedAt, DateTime? PaidAt, DateTime? ExpiresAt)
+{
+    public decimal VoucherDiscount { get; init; }
+}
 public record GroupKeyResponse(string Key, int RemainingClaims);
 public record RevenueResponse(string Currency, int PaidOrders, decimal Revenue, int FailedAttempts);
 public record PopularArtifactResponse(int ArtifactId, string ArtifactName, int VisitCount);

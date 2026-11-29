@@ -86,6 +86,7 @@ public static class DependencyInjection
         services.AddSingleton<MuseumImageStore>();
         services.AddScoped<IArtifactAssetService, ArtifactAssetService>();
         services.AddScoped<ICommerceService, CommerceService>();
+        services.AddScoped<VoucherService>();
         services.AddScoped<IIndoorMapService, IndoorMapService>();
         services.AddSingleton<IndoorImageStore>();
         services.AddScoped<IArtifactContentRepository, ArtifactContentRepository>();
