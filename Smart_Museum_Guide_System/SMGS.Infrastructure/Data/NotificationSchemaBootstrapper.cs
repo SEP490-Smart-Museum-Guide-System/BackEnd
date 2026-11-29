@@ -109,7 +109,8 @@ public static class NotificationSchemaBootstrapper
         ) AS seed(code,name,position) ON CONFLICT ("Code") DO NOTHING;
 
         INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
-        VALUES ('20261126090000_DigitalOnlyScheduledPasses', '8.0.11'),
+        VALUES ('20261125133704_kjl', '8.0.11'),
+               ('20261126090000_DigitalOnlyScheduledPasses', '8.0.11'),
                ('20261126120000_AddIndoorFloorConnectors', '8.0.11'),
                ('20261127120000_AddVisitorHome', '8.0.11'),
                ('20261127140000_AddMuseumCategories', '8.0.11'),
