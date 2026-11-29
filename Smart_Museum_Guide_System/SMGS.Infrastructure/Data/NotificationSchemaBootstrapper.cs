@@ -12,6 +12,27 @@ public static class NotificationSchemaBootstrapper
         ALTER TABLE IF EXISTS "map_nodes" ADD COLUMN IF NOT EXISTS "ConnectorCode" character varying(64) NULL;
         ALTER TABLE IF EXISTS "commerce_products" DROP COLUMN IF EXISTS "ValidityStartsAt";
         ALTER TABLE IF EXISTS "purchase_orders" DROP COLUMN IF EXISTS "ValidityStartsAt";
+        ALTER TABLE IF EXISTS "purchase_orders" ADD COLUMN IF NOT EXISTS "DigitalCancelledAt" timestamp with time zone NULL;
+
+        CREATE TABLE IF NOT EXISTS "admission_tickets" (
+            "OrderId" uuid PRIMARY KEY REFERENCES "purchase_orders" ("Id") ON DELETE RESTRICT,
+            "Code" varchar(64) NOT NULL,
+            "Quantity" integer NOT NULL,
+            "Amount" numeric(18,2) NOT NULL,
+            "CancelledAt" timestamptz NULL,
+            "RefundedAmount" numeric(18,2) NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS "IX_admission_tickets_Code" ON "admission_tickets" ("Code");
+
+        CREATE TABLE IF NOT EXISTS "admission_check_ins" (
+            "OrderId" uuid REFERENCES "admission_tickets" ("OrderId") ON DELETE RESTRICT,
+            "OperationId" uuid,
+            "StaffId" uuid NOT NULL REFERENCES "Users" ("Id") ON DELETE RESTRICT,
+            "Quantity" integer NOT NULL,
+            "CheckedInAt" timestamptz NOT NULL,
+            PRIMARY KEY ("OrderId", "OperationId")
+        );
+        CREATE INDEX IF NOT EXISTS "IX_admission_check_ins_StaffId" ON "admission_check_ins" ("StaffId");
 
         CREATE TABLE IF NOT EXISTS "visitor_home" (
             "Id" integer NOT NULL,
@@ -60,7 +81,8 @@ public static class NotificationSchemaBootstrapper
         VALUES ('20261126090000_DigitalOnlyScheduledPasses', '8.0.11'),
                ('20261126120000_AddIndoorFloorConnectors', '8.0.11'),
                ('20261127120000_AddVisitorHome', '8.0.11'),
-               ('20261127140000_AddMuseumCategories', '8.0.11')
+               ('20261127140000_AddMuseumCategories', '8.0.11'),
+               ('20261128140000_AddAdmissionTickets', '8.0.11')
         ON CONFLICT DO NOTHING;
 
         CREATE TABLE IF NOT EXISTS "artifact_detail_views" (

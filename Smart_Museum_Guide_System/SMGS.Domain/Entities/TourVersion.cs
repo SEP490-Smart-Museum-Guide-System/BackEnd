@@ -50,7 +50,7 @@ public class TourVersion
     {
         if (Status != TourVersionStatuses.Draft)
         {
-            throw new InvalidOperationException("Chỉ có thể gửi duyệt phiên bản đang ở trạng thái nháp (draft).");
+            throw new InvalidOperationException("Chỉ có thể gửi duyệt phiên bản đang ở trạng thái bản nháp.");
         }
 
         Status = TourVersionStatuses.Submitted;
@@ -63,7 +63,7 @@ public class TourVersion
     {
         if (Status != TourVersionStatuses.Submitted)
         {
-            throw new InvalidOperationException("Chỉ có thể duyệt phiên bản đang ở trạng thái chờ duyệt (submitted).");
+            throw new InvalidOperationException("Chỉ có thể phê duyệt phiên bản đang ở trạng thái chờ thẩm định.");
         }
 
         if (SubmittedBy == curatorId || CreatedBy == curatorId)
@@ -83,7 +83,7 @@ public class TourVersion
     {
         if (Status != TourVersionStatuses.Submitted)
         {
-            throw new InvalidOperationException("Chỉ có thể từ chối phiên bản đang ở trạng thái chờ duyệt (submitted).");
+            throw new InvalidOperationException("Chỉ có thể từ chối phiên bản đang ở trạng thái chờ thẩm định.");
         }
 
         if (string.IsNullOrWhiteSpace(note))

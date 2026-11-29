@@ -23,16 +23,34 @@ public class TourService(
 
     private async Task Validate(int museumId, TourRequest r)
     {
-        if (string.IsNullOrWhiteSpace(r.Title) ||
-            r.Title.Length > 200 ||
-            r.Description is null ||
-            r.Description.Length > 4000 ||
-            r.EstimatedMinutes is < 1 or > 1440 ||
-            r.ArtifactIds is null ||
-            r.ArtifactIds.Length is < 1 or > 100 ||
-            r.ArtifactIds.Distinct().Count() != r.ArtifactIds.Length)
+        if (string.IsNullOrWhiteSpace(r.Title))
         {
-            throw new ExperienceException("Tên, thời lượng hoặc danh sách điểm dừng không hợp lệ.");
+            throw new ExperienceException("Vui lòng nhập tên hành trình tham quan.");
+        }
+
+        if (r.Title.Trim().Length > 200)
+        {
+            throw new ExperienceException("Tên hành trình không được vượt quá 200 ký tự.");
+        }
+
+        if (r.Description is null || r.Description.Length > 4000)
+        {
+            throw new ExperienceException("Mô tả hành trình không hợp lệ hoặc vượt quá 4000 ký tự.");
+        }
+
+        if (r.EstimatedMinutes is < 1 or > 1440)
+        {
+            throw new ExperienceException("Thời lượng hành trình phải nằm trong khoảng từ 1 đến 1440 phút.");
+        }
+
+        if (r.ArtifactIds is null || r.ArtifactIds.Length is < 1 or > 100)
+        {
+            throw new ExperienceException("Vui lòng chọn từ 1 đến 100 điểm dừng hiện vật cho hành trình.");
+        }
+
+        if (r.ArtifactIds.Distinct().Count() != r.ArtifactIds.Length)
+        {
+            throw new ExperienceException("Danh sách điểm dừng không được chứa hiện vật trùng lặp.");
         }
 
         var validCount = await db.Artifacts.CountAsync(
@@ -176,11 +194,16 @@ public class TourService(
     public async Task DeleteAsync(int id, Guid user, bool admin, bool curator = false)
     {
         await using var tx = await db.Database.BeginTransactionAsync();
+        var lockedTour = await db.Set<Tour>()
+            .FromSqlInterpolated($"SELECT * FROM tours WHERE \"Id\" = {id} FOR UPDATE")
+            .SingleOrDefaultAsync()
+            ?? throw new ExperienceException("Không tìm thấy tour.", 404);
+
         var tour = await db.Set<Tour>()
             .Include(t => t.Items)
             .Include(t => t.Versions)
                 .ThenInclude(v => v.Items)
-            .SingleOrDefaultAsync(t => t.Id == id)
+            .SingleOrDefaultAsync(t => t.Id == lockedTour.Id)
             ?? throw new ExperienceException("Không tìm thấy tour.", 404);
 
         await ExperienceAccess.Museum(db, tour.MuseumId, user, admin);
@@ -188,12 +211,13 @@ public class TourService(
         var hasApprovedVersion = tour.Status == "published" || tour.Versions.Any(v => v.Status == TourVersionStatuses.Approved);
         if (hasApprovedVersion && !curator && !admin)
         {
-            throw new ExperienceException("Hành trình này đã được Giám tuyển phê duyệt công bố. Chỉ Giám tuyển (Curator) mới có quyền gỡ bỏ hành trình đã xuất bản.", 403);
+            throw new ExperienceException("Hành trình này đã được Giám tuyển phê duyệt công bố. Chỉ Giám tuyển mới có quyền gỡ bỏ hành trình đã xuất bản.", 403);
         }
 
-        if (await db.Visits.AnyAsync(v => v.TourId == id && v.Status == VisitStatus.InProgress))
+        var activeVisitors = await db.Visits.CountAsync(v => v.TourId == id && v.Status == VisitStatus.InProgress);
+        if (activeVisitors > 0)
         {
-            throw new ExperienceException("Không thể xóa hành trình đang có khách tham quan trực tiếp (Đang diễn ra).", 409);
+            throw new ExperienceException($"Không thể xóa hành trình đang có {activeVisitors} khách tham quan trực tiếp.", 409);
         }
 
         var tourItemIds = tour.Items.Select(i => i.Id).ToArray();
@@ -249,7 +273,7 @@ public class TourService(
 
         if (version.Status != TourVersionStatuses.Draft)
         {
-            throw new ExperienceException("Chỉ được phép xóa phiên bản ở trạng thái bản nháp (Draft).", 409);
+            throw new ExperienceException("Chỉ được phép xóa phiên bản đang ở trạng thái bản nháp.", 409);
         }
 
         if (tour.Versions.Count <= 1)
@@ -258,8 +282,11 @@ public class TourService(
             return;
         }
 
+        await using var tx = await db.Database.BeginTransactionAsync();
         db.Remove(version);
+        tour.Revision++;
         await db.SaveChangesAsync();
+        await tx.CommitAsync();
     }
 
     public async Task<Tour> PublishAsync(int id, int revision, Guid user, bool admin)
@@ -803,7 +830,7 @@ public class TourService(
             normalizedStatus != TourVersionStatuses.Approved &&
             normalizedStatus != TourVersionStatuses.Rejected)
         {
-            throw new ExperienceException("Trạng thái lọc không hợp lệ (chấp nhận: draft, submitted, approved, rejected, all).", 400);
+            throw new ExperienceException("Trạng thái lọc hồ sơ không hợp lệ.", 400);
         }
 
         var (skip, take) = ExperienceAccess.Page(page, pageSize);
@@ -958,7 +985,7 @@ public class TourService(
                     .Where(v => v.TourId == tourId && v.Id != toVersionId && v.VersionNo < toVersion.VersionNo)
                     .OrderByDescending(v => v.VersionNo)
                     .FirstOrDefaultAsync()
-                ?? throw new ExperienceException("Không tìm thấy phiên bản trước đó để so sánh; hãy truyền fromVersionId.", 404);
+                ?? throw new ExperienceException("Không tìm thấy phiên bản trước đó để đối chiếu sự thay đổi.", 404);
         }
 
         var museumName = await db.Museums
@@ -1217,6 +1244,22 @@ public class TourService(
             CompletedVisitCount: 0);
 
         var scored = TourRecommender.ScoreCandidate(candidate, distinctTopics, request.AvailableMinutes);
+        var serializedTopics = JsonSerializer.Serialize(distinctTopics);
+
+        var existingSaved = await db.Set<SavedRoute>()
+            .OrderByDescending(r => r.SavedAt)
+            .FirstOrDefaultAsync(r => r.VisitorId == visitor && r.TourVersionId == version.Id);
+
+        if (existingSaved is not null)
+        {
+            existingSaved.TopicIdsJson = serializedTopics;
+            existingSaved.AvailableMinutes = request.AvailableMinutes;
+            existingSaved.Score = scored.TotalScore;
+            existingSaved.Explanation = scored.Explanation;
+            existingSaved.SavedAt = now;
+            await db.SaveChangesAsync();
+            return MapSavedRoute(existingSaved, version, orderedArtifacts, distinctTopics);
+        }
 
         var saved = new SavedRoute
         {
@@ -1224,7 +1267,7 @@ public class TourService(
             MuseumId = tour.MuseumId,
             TourId = tour.Id,
             TourVersionId = version.Id,
-            TopicIdsJson = JsonSerializer.Serialize(distinctTopics),
+            TopicIdsJson = serializedTopics,
             AvailableMinutes = request.AvailableMinutes,
             Score = scored.TotalScore,
             Explanation = scored.Explanation,

@@ -44,12 +44,12 @@ public class RecognitionService(ApplicationDbContext db, IVisitProgressService p
         if (request.Method is not (null or "qr" or "image"))
             throw new ExperienceException("Phương thức nhận diện không hợp lệ.");
         if (request.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(request.QrCode) || request.QrCode.Length > 200)
-            throw new ExperienceException("Cần QR hợp lệ và RequestId UUID để chống gửi trùng.");
+            throw new ExperienceException("Mã QR không hợp lệ. Vui lòng thử quét lại.");
         await using var tx = await db.Database.BeginTransactionAsync(); await ExperienceAccess.LockUser(db, user);
         var old = await db.Set<RecognitionHistory>().SingleOrDefaultAsync(x => x.UserId == user && x.RequestId == request.RequestId);
         if (old is not null) {
             var oldCode = await db.Artifacts.Where(a => a.Id == old.ArtifactId).Select(a => a.QrCode).SingleOrDefaultAsync();
-            if (old.Method != (request.Method ?? "qr") || (request.VisitId.HasValue && old.VisitId != request.VisitId) || oldCode != request.QrCode.Trim()) throw new ExperienceException("RequestId đã được dùng cho lần quét khác.", 409);
+            if (old.Method != (request.Method ?? "qr") || (request.VisitId.HasValue && old.VisitId != request.VisitId) || oldCode != request.QrCode.Trim()) throw new ExperienceException("Yêu cầu quét mã QR này đã được xử lý cho hiện vật khác. Vui lòng thử lại.", 409);
             return new(old.Id, old.ArtifactId!.Value, old.VisitId, old.RecognizedAt);
         }
         var artifact = await db.Artifacts.SingleOrDefaultAsync(a => a.QrCode == request.QrCode.Trim() && a.IsActive && a.Museum!.IsActive)
