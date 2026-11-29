@@ -65,6 +65,9 @@ var versionDetailAttr = typeof(TourController).GetMethod(nameof(TourController.G
 var cloneDraftAttr = typeof(TourController).GetMethod(nameof(TourController.CloneVersionToDraft))!.GetCustomAttribute<AuthorizeAttribute>()!;
 var compareAttr = typeof(TourController).GetMethod(nameof(TourController.CompareVersions))!.GetCustomAttribute<AuthorizeAttribute>()!;
 var saveRouteAttr = typeof(TourController).GetMethod(nameof(TourController.SaveRoute))!.GetCustomAttribute<AuthorizeAttribute>()!;
+var deleteTourAttr = typeof(TourController).GetMethod(nameof(TourController.Delete))!.GetCustomAttribute<AuthorizeAttribute>()!;
+var deleteDraftAttr = typeof(TourController).GetMethod(nameof(TourController.DeleteVersionDraft))!.GetCustomAttribute<AuthorizeAttribute>()!;
+var abandonVisitAttr = typeof(VisitProgressController).GetCustomAttribute<AuthorizeAttribute>()!;
 
 Check(approveAttr.Roles == RoleNames.Admin + "," + RoleNames.Curator, "TC-015: ApproveVersion requires Curator or Admin role");
 Check(rejectAttr.Roles == RoleNames.Admin + "," + RoleNames.Curator, "TC-015: RejectVersion requires Curator or Admin role");
@@ -77,6 +80,9 @@ Check(versionDetailAttr.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff +
 Check(cloneDraftAttr.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff, "TC-015: CloneVersionToDraft requires MuseumStaff or Admin role");
 Check(compareAttr.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator, "TC-015: CompareVersions requires Admin, MuseumStaff or Curator role");
 Check(saveRouteAttr.Roles == RoleNames.Visitor, "TC-019: SaveRoute requires Visitor role");
+Check(deleteTourAttr.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator, "TC-NEW-01: DeleteTour allows Admin, MuseumStaff or Curator at controller level before service checks approved status");
+Check(deleteDraftAttr.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff, "TC-NEW-02: DeleteVersionDraft requires MuseumStaff or Admin role");
+Check(abandonVisitAttr.Roles == RoleNames.Visitor, "TC-NEW-03: VisitProgressController (including Abandon) requires Visitor role");
 
 // TC-024: Chuyển trạng thái hợp lệ Draft -> Submitted -> Approved và Draft -> Submitted -> Rejected.
 var staffUser = Guid.NewGuid();
@@ -472,6 +478,23 @@ try
     // TC-019: Mở lại SavedRoute của Khách A vẫn trả về đúng v1 (2 điểm dừng), không bị nhảy sang v4.
     var reopened = await Run(db => Tours(db).GetSavedRouteAsync(visitorA, savedRoute.Id));
     Check(reopened.TourVersionId == v1Id && reopened.VersionNo == 1 && reopened.ArtifactIds.Count == 2, "TC-019: Reopened saved route retains pinned v1");
+
+    // TC-NEW-05: Lưu lại cùng một TourVersionId cho cùng Visitor không tạo bản ghi SavedRoute trùng lặp.
+    var duplicateSave = await Run(db => Tours(db).SaveRouteAsync(
+        visitorA,
+        new SaveRouteRequest(v1Id, [topicCeramics.Id, topicDynasty.Id], AvailableMinutes: 45)));
+    var allSavedForA = await Run(db => Tours(db).ListSavedRoutesAsync(visitorA, museum.Id));
+    Check(duplicateSave.Id == savedRoute.Id && allSavedForA.Count(r => r.TourVersionId == v1Id) == 1, "TC-NEW-05: Saving the same TourVersion updates existing SavedRoute instead of duplicating");
+
+    // TC-NEW-01 & TC-NEW-02: Khi đang có khách đi (Visitor A đang InProgress), kể cả Curator cũng không được xóa Tour (409); Staff xóa Tour đã duyệt bị chặn 403.
+    await Reject(
+        async () => await Run(db => Tours(db).DeleteAsync(createdTour.Id, staff, admin: false, curator: false)),
+        403,
+        "TC-NEW-01: MuseumStaff cannot delete a tour that has an approved version");
+    await Reject(
+        async () => await Run(db => Tours(db).DeleteAsync(createdTour.Id, curator, admin: false, curator: true)),
+        409,
+        "TC-NEW-02: Curator cannot delete a tour while Visitor A is InProgress");
 
     // TC-022: Khách B bắt đầu tour mới lúc này sẽ nhận v4 (3 điểm dừng).
     var visitB = await Run(db => Progress(db).StartVisitAsync(

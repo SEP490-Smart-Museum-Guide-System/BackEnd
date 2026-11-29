@@ -44,7 +44,7 @@ public class RecognitionService(ApplicationDbContext db, IVisitProgressService p
         if (request.Method is not (null or "qr"))
             throw new ExperienceException("Phương thức nhận diện không hợp lệ.");
         if (request.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(request.QrCode) || request.QrCode.Length > 200)
-            throw new ExperienceException("Cần QR hợp lệ và RequestId UUID để chống gửi trùng.");
+            throw new ExperienceException("Mã QR không hợp lệ. Vui lòng thử quét lại.");
         return RecordAsync(request.RequestId, user, request.VisitId, request.QrCode.Trim(), null, request.Method == "qr");
     }
 
