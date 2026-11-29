@@ -1,6 +1,9 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using SMGS.Domain.Interfaces;
 using SMGS.Application.DTOs.Monitoring;
 using SMGS.Application.DTOs.Notification;
 using SMGS.Application.Interfaces;
@@ -9,7 +12,7 @@ using SMGS.Domain.Constants;
 namespace SMGS.Infrastructure.Services;
 
 [Authorize]
-public class NotificationHub : Hub
+public class NotificationHub(IServiceScopeFactory scopes, ILogger<NotificationHub> logger) : Hub
 {
     public const string PrivilegedMonitoringGroup = "monitoring:privileged";
     public static string UserGroup(Guid userId) => $"user:{userId:D}";
@@ -28,6 +31,35 @@ public class NotificationHub : Hub
             await Groups.AddToGroupAsync(Context.ConnectionId, PrivilegedMonitoringGroup);
         }
         await base.OnConnectedAsync();
+        _ = WatchSessionAsync(Context, scopes, logger);
+    }
+
+    private static async Task WatchSessionAsync(HubCallerContext connection, IServiceScopeFactory scopes,
+        ILogger<NotificationHub> logger)
+    {
+        var ct = connection.ConnectionAborted;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        try
+        {
+            do
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                var sessions = scope.ServiceProvider.GetRequiredService<IUserRepository>();
+                if (!await ActiveSession.IsCurrentAsync(connection.User, sessions, ct))
+                {
+                    connection.Abort();
+                    return;
+                }
+            } while (await timer.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "Could not verify the notification connection session.");
+            connection.Abort();
+        }
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)

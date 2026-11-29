@@ -15,7 +15,7 @@ public class JwtSettings
     [Required]
     public string Audience { get; set; } = string.Empty;
     [Range(1, 1440)]
-    public int ExpireMinutes { get; set; } = 60;
+    public int ExpireMinutes { get; set; } = 1440;
 
     public TokenValidationParameters CreateValidationParameters() => new()
     {

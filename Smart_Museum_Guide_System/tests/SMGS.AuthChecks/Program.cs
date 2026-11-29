@@ -25,8 +25,7 @@ var settings = new JwtSettings
 {
     Key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
     Issuer = "museum-tests",
-    Audience = "museum-client-tests",
-    ExpireMinutes = 60
+    Audience = "museum-client-tests"
 };
 var tokens = new TokenService(Options.Create(settings));
 var repo = new TestUserRepository();
@@ -56,9 +55,14 @@ Check(principal.FindFirstValue(ClaimTypes.Email) == repo.User.Email, "Email clai
 Check(principal.IsInRole("Visitor"), "Role claim missing.");
 Check(data.Email == repo.User.Email && data.FullName == repo.User.FullName, "Login profile mismatch.");
 Check(data.Roles.SequenceEqual(new[] { "Visitor" }), "Response must carry actual roles.");
-Check(data.AccessTokenExpiration > DateTime.UtcNow, "Token must have a future expiry.");
+var jwt = handler.ReadJwtToken(data.AccessToken);
+Check(jwt.ValidTo - jwt.ValidFrom == TimeSpan.FromDays(1), "Token must last one day.");
 var second = await service.LoginAsync(request);
 Check(second.Data!.AccessToken != data.AccessToken, "Each login needs a unique JWT ID.");
+Check(!await repo.IsActiveSessionAsync(repo.User.Id, Guid.Parse(jwt.Id), default),
+    "A second login must invalidate the first session.");
+Check(await repo.IsActiveSessionAsync(repo.User.Id, Guid.Parse(handler.ReadJwtToken(second.Data.AccessToken).Id), default),
+    "The latest login must be the active session.");
 
 var registrationRepo = new TestUserRepository { Exists = false };
 var registrationService = new AuthService(registrationRepo, tokens);
@@ -176,6 +180,17 @@ sealed class TestUserRepository : IUserRepository
         Exists = true;
         return Task.FromResult<(UserAccountDto?, IEnumerable<string>)>((User, Array.Empty<string>()));
     }
+    private Guid activeSession;
+
+    public Task SetActiveSessionAsync(Guid userId, Guid sessionId)
+    {
+        activeSession = sessionId;
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> IsActiveSessionAsync(Guid userId, Guid sessionId, CancellationToken ct) =>
+        Task.FromResult(userId == User.Id && sessionId == activeSession);
+
     public int Lookups { get; private set; }
     public int RoleReads { get; private set; }
     public Task<UserAccountDto?> FindByEmailAsync(string email)

@@ -52,6 +52,26 @@ public class UserRepository(UserManager<ApplicationUser> userManager,
         return result.Succeeded;
     }
 
+    private const string SessionProvider = "SMGS";
+    private const string SessionName = "ActiveSession";
+
+    public Task SetActiveSessionAsync(Guid userId, Guid sessionId) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "UserTokens" ("UserId", "LoginProvider", "Name", "Value")
+            VALUES ({userId}, {SessionProvider}, {SessionName}, {sessionId.ToString()})
+            ON CONFLICT ("UserId", "LoginProvider", "Name")
+            DO UPDATE SET "Value" = EXCLUDED."Value"
+            """);
+
+    public Task<bool> IsActiveSessionAsync(Guid userId, Guid sessionId, CancellationToken ct)
+    {
+        var value = sessionId.ToString();
+        return db.Set<IdentityUserToken<Guid>>().AnyAsync(token =>
+            token.UserId == userId && token.LoginProvider == SessionProvider &&
+            token.Name == SessionName && token.Value == value &&
+            db.Users.Any(user => user.Id == userId && user.IsActive), ct);
+    }
+
     public async Task<IList<string>> GetRolesAsync(Guid userId)
     {
         var user = await userManager.FindByIdAsync(userId.ToString());

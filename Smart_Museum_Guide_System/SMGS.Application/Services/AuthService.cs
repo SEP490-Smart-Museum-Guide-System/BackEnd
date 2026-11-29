@@ -52,7 +52,9 @@ public class AuthService(IUserRepository userRepo, ITokenService tokenService, L
     private async Task<TokenResponseDto> BuildTokenResponseAsync(UserAccountDto user, IList<string>? roles = null)
     {
         roles ??= await userRepo.GetRolesAsync(user.Id);
-        var (token, expiration) = tokenService.GenerateAccessToken(user.Id, user.Email, user.FullName, roles);
+        var sessionId = Guid.NewGuid();
+        var (token, expiration) = tokenService.GenerateAccessToken(user.Id, user.Email, user.FullName, roles, sessionId);
+        await userRepo.SetActiveSessionAsync(user.Id, sessionId);
         return new TokenResponseDto
         {
             AccessToken = token,

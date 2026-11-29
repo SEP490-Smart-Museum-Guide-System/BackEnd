@@ -95,6 +95,8 @@ internal static class HttpChecks
             var registration = await http.PostAsJsonAsync("/api/auth/register", request);
             Check(registration.StatusCode == HttpStatusCode.Created, "HTTP registration failed.");
             var registered = (await registration.Content.ReadFromJsonAsync<ResponseDto<TokenResponseDto>>())!.Data!;
+            var registeredJwt = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(registered.AccessToken);
+            Check(registeredJwt.ValidTo - registeredJwt.ValidFrom == TimeSpan.FromDays(1), "Registration JWT must last one day.");
             Check(registered.Roles.SequenceEqual(new[] { "Visitor" }) && registered.FullName == request.fullName
                 && !string.IsNullOrEmpty(registered.AccessToken) && registered.AccessTokenExpiration > DateTime.UtcNow, "Incomplete/privileged registration response.");
             Check((await http.PostAsJsonAsync("/api/auth/register", request)).StatusCode == HttpStatusCode.BadRequest, "Duplicate registration accepted.");
@@ -108,15 +110,24 @@ internal static class HttpChecks
             Check(admin.Roles.Single() == "Admin", "Staff role response mismatch.");
             using var failedAdminLogin = await http.PostAsJsonAsync("/api/auth/login", new { email = staff.Email, password = "Wrong password1" });
             Check(failedAdminLogin.StatusCode == HttpStatusCode.Unauthorized, "Incorrect admin login must fail.");
+            var nextAdminLogin = await http.PostAsJsonAsync("/api/auth/login", new { email = staff.Email, password = " TestPass1 " });
+            Check(nextAdminLogin.IsSuccessStatusCode, "Second admin login failed.");
+            var nextAdmin = (await nextAdminLogin.Content.ReadFromJsonAsync<ResponseDto<TokenResponseDto>>())!.Data!;
+            using (var staleRequest = new HttpRequestMessage(HttpMethod.Get, "/api/admin/audit-events"))
+            {
+                staleRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin.AccessToken);
+                using var staleResponse = await http.SendAsync(staleRequest);
+                Check(staleResponse.StatusCode == HttpStatusCode.Unauthorized, "Previous session must receive 401.");
+            }
             using var auditRequest = new HttpRequestMessage(HttpMethod.Get, "/api/admin/audit-events?category=security&action=login");
-            auditRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin.AccessToken);
+            auditRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", nextAdmin.AccessToken);
             using var auditResponse = await http.SendAsync(auditRequest);
             var audit = (await auditResponse.Content.ReadFromJsonAsync<ResponseDto<PaginatedResponseDto<AuditEvent>>>())?.Data;
-            Check(auditResponse.IsSuccessStatusCode && audit?.TotalCount == 2 &&
+            Check(auditResponse.IsSuccessStatusCode && audit?.TotalCount == 3 &&
                 audit.Items.All(row => row.ActorId == staff.Id) &&
-                audit.Items.Select(row => row.Outcome).Order().SequenceEqual(["failed", "success"]),
+                audit.Items.Select(row => row.Outcome).Order().SequenceEqual(["failed", "success", "success"]),
                 "Admin login logs must identify the account for accepted and rejected credentials.");
-            Console.WriteLine("PASS: real HTTP register/login, PostgreSQL Identity, duplicate/invalid credentials, password whitespace, Visitor-only registration and CORS allow/deny.");
+            Console.WriteLine("PASS: real HTTP register/login, PostgreSQL Identity, duplicate/invalid credentials, password whitespace, Visitor-only registration, 24-hour JWT, session replacement and CORS allow/deny.");
             if (hold)
             {
                 Console.WriteLine($"AUTH_TEST_BASE_URL={baseUrl}");

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using SMGS.Domain.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.RateLimiting;
@@ -50,6 +51,12 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
         options.TokenValidationParameters = settings.Value.CreateValidationParameters();
         options.Events = new JwtBearerEvents
         {
+            OnTokenValidated = async context =>
+            {
+                var sessions = context.HttpContext.RequestServices.GetRequiredService<IUserRepository>();
+                if (!await ActiveSession.IsCurrentAsync(context.Principal, sessions, context.HttpContext.RequestAborted))
+                    context.Fail("Phiên đăng nhập đã hết hiệu lực.");
+            },
             OnMessageReceived = context =>
             {
                 var accessToken = context.Request.Query["access_token"];
@@ -143,5 +150,5 @@ app.UseMiddleware<RequestLanguageMiddleware>();
 app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
-app.MapHub<NotificationHub>("/hubs/notifications");
+app.MapHub<NotificationHub>("/hubs/notifications", options => options.CloseOnAuthenticationExpiration = true);
 app.Run();

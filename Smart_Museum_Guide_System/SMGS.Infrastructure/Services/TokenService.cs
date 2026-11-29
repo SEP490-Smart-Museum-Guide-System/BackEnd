@@ -10,7 +10,7 @@ namespace SMGS.Infrastructure.Services;
 public class TokenService(IOptions<JwtSettings> options) : ITokenService
 {
     public (string Token, DateTime Expiration) GenerateAccessToken(
-        Guid userId, string email, string fullName, IList<string> roles)
+        Guid userId, string email, string fullName, IList<string> roles, Guid? sessionId = null)
     {
         var settings = options.Value;
         var now = DateTime.UtcNow;
@@ -19,7 +19,7 @@ public class TokenService(IOptions<JwtSettings> options) : ITokenService
         {
             new(JwtRegisteredClaimNames.Sub, userId.ToString()),
             new(JwtRegisteredClaimNames.Email, email),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new(JwtRegisteredClaimNames.Jti, (sessionId ?? Guid.NewGuid()).ToString()),
             new("fullName", fullName)
         };
         claims.AddRange(roles.Select(role => new Claim(ClaimTypes.Role, role)));
