@@ -248,8 +248,10 @@ public class ArtifactAssetService(
     public async Task<ResponseDto<object>> DeleteMediaAsync(
         int artifactId, int mediaId, Guid userId, bool isAdmin)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync();
-        var media = await db.ArtifactMedias.FromSqlInterpolated($"SELECT * FROM artifact_medias WHERE \"Id\" = {mediaId} FOR UPDATE")
+        await using var transaction = db.Database.IsNpgsql() ? await db.Database.BeginTransactionAsync() : null;
+        var mediaQuery = transaction is null ? db.ArtifactMedias
+            : db.ArtifactMedias.FromSqlInterpolated($"SELECT * FROM artifact_medias WHERE \"Id\" = {mediaId} FOR UPDATE");
+        var media = await mediaQuery
             .Include(m => m.Artifact)
             .FirstOrDefaultAsync(m => m.Id == mediaId && m.ArtifactId == artifactId);
 
@@ -267,7 +269,8 @@ public class ArtifactAssetService(
         var key = media.StorageKey;
         db.ArtifactMedias.Remove(media);
         await db.SaveChangesAsync();
-        await transaction.CommitAsync();
+        if (transaction is not null)
+            await transaction.CommitAsync();
         await DeleteUnreferenced(key);
 
         return ResponseDto<object>.Success(null!, "Đã xóa media thành công.");

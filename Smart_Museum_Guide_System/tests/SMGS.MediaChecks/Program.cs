@@ -67,8 +67,10 @@ Check(await Model() == 201, "GLB upload"); var oldKey = (await db.Artifact3DMode
 Check(await Model() == 200 && !memory.Files.ContainsKey(oldKey), "Replacement deletes unreferenced old key");
 var shared = new ArtifactMedia { ArtifactId = 1, StorageKey = media.StorageKey, FileName = "shared.png", ContentType = "image/png", MediaType = "image", Title = "shared" };
 db.ArtifactMedias.Add(shared); await db.SaveChangesAsync();
-await service.DeleteMediaAsync(1, media.Id, staff, true); Check(memory.Files.ContainsKey(media.StorageKey), "Shared media preserved");
-await service.DeleteMediaAsync(1, shared.Id, staff, true); Check(!memory.Files.ContainsKey(media.StorageKey), "Unreferenced media deleted");
+Check((await service.DeleteMediaAsync(1, media.Id, staff, true)).StatusCode == 200 &&
+    memory.Files.ContainsKey(media.StorageKey), "Deleting one reference preserves shared storage");
+Check((await service.DeleteMediaAsync(1, shared.Id, staff, true)).StatusCode == 200 &&
+    !memory.Files.ContainsKey(media.StorageKey), "Deleting the last reference removes unreferenced storage");
 var count = memory.Files.Count; fail.Enabled = true;
 await Throws<DbUpdateException>(() => service.UploadMediaAsync(1, png, "ok.png", null, null, null, 0, staff, true));
 Check(memory.Files.Count == count, "DB failure rolls back uploaded object"); fail.Enabled = false; db.ChangeTracker.Clear();
