@@ -2,6 +2,7 @@ using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using SMGS.API.Controllers;
@@ -260,6 +261,9 @@ ApplicationDbContext Open() => new(new DbContextOptionsBuilder<ApplicationDbCont
 
 var clock = new TestClock(new DateTimeOffset(2026, 11, 10, 9, 0, 0, TimeSpan.Zero));
 var expOptions = Options.Create(new ExperienceOptions { ScanPoints = 3, CorrectAnswerPoints = 5 });
+using var cache = new MemoryCache(new MemoryCacheOptions());
+using var http = new HttpClient();
+var personalModel = new PersonalizedTourModel(http, Options.Create(new PersonalizedTourOptions()));
 
 TourService Tours(ApplicationDbContext db) => new(db, clock);
 VisitProgressService Progress(ApplicationDbContext db) => new(db, clock, new GamificationService(db, clock, expOptions));
@@ -268,7 +272,8 @@ RecognitionService Recognition(ApplicationDbContext db) => new(
     Progress(db),
     new DailyQuizService(db, clock, expOptions),
     new GamificationService(db, clock, expOptions),
-    clock);
+    clock,
+    new PersonalizedTourService(db, personalModel, new CommerceService(db), cache, clock));
 
 async Task<T> Run<T>(Func<ApplicationDbContext, Task<T>> action)
 {

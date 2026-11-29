@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using SMGS.API.Controllers;
@@ -58,7 +59,12 @@ var clock = new TestClock(new DateTimeOffset(2026, 11, 1, 5, 0, 0, TimeSpan.Zero
 var options = Options.Create(new ExperienceOptions { ScanPoints = 3, CorrectAnswerPoints = 5 });
 GamificationService Rewards(ApplicationDbContext db) => new(db, clock, options);
 QuizAttemptService Attempts(ApplicationDbContext db) => new(db, Rewards(db), new CommerceService(db), clock, options);
-RecognitionService Recognition(ApplicationDbContext db) => new(db, new VisitProgressService(db, clock, Rewards(db)), new DailyQuizService(db, clock, options), Rewards(db), clock);
+using var cache = new MemoryCache(new MemoryCacheOptions());
+using var http = new HttpClient();
+var personalModel = new PersonalizedTourModel(http, Options.Create(new PersonalizedTourOptions()));
+RecognitionService Recognition(ApplicationDbContext db) => new(db,
+    new VisitProgressService(db, clock, Rewards(db)), new DailyQuizService(db, clock, options), Rewards(db), clock,
+    new PersonalizedTourService(db, personalModel, new CommerceService(db), cache, clock));
 async Task<T> Run<T>(Func<ApplicationDbContext, Task<T>> action) { await using var db = Open(); return await action(db); }
 await using var setup = Open();
 var createSchema = $"CREATE SCHEMA \"{schema}\"";

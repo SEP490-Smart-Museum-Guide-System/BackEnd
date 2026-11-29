@@ -32,7 +32,11 @@ Check(!Valid(new ProductRequest { Name = "Test", Price = -1, ResourceIds = [1] }
 Check(!Valid(new ProductRequest { Name = "Test", Price = 10, Seats = 0, ResourceIds = [1] }), "Reject zero seats.");
 Check(!Valid(new ProductRequest { Name = "Test", Price = 10, Kind = "subscription", ResourceIds = [1] }), "Reject subscription product kind.");
 Check(!Valid(new RedeemKeyRequest { Key = "guess" }), "Reject short keys.");
-foreach (var name in new[] { "ConfirmPayment", "CreateResource", "UpdateResource", "CreateProduct", "UpdateProduct", "Revoke", "Revenue", "VisitReport", "ManageOrder" })
+foreach (var name in new[] { nameof(CommerceController.ConfirmPayment), nameof(CommerceController.CreateResource),
+    nameof(CommerceController.UpdateResource), nameof(CommerceController.CreateProduct), nameof(CommerceController.UpdateProduct),
+    nameof(CommerceController.Revenue), nameof(CommerceController.VisitReport), nameof(CommerceController.ManageOrder),
+    nameof(CommerceController.ManageAdmissionOffers), nameof(CommerceController.CreateAdmissionOffer),
+    nameof(CommerceController.UpdateAdmissionOffer), nameof(CommerceController.InspectAdmission), nameof(CommerceController.CheckInAdmission) })
 {
     var auth = typeof(CommerceController).GetMethod(name)!.GetCustomAttribute<AuthorizeAttribute>();
     Check(auth?.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff, name + " requires museum managers.");
