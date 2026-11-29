@@ -11,7 +11,12 @@ public class Tour
     public string Status { get; set; } = "draft";
     public int Revision { get; set; } = 1;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public int ActiveVisitorCount { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public int CompletedVisitCount { get; set; }
     public ICollection<TourItem> Items { get; set; } = new List<TourItem>();
+    public ICollection<TourVersion> Versions { get; set; } = new List<TourVersion>();
 }
 public class TourItem
 {
@@ -26,7 +31,14 @@ public class VisitItem
     public int VisitId { get; set; }
     public int ArtifactId { get; set; }
     public int? TourItemId { get; set; }
+    public int? TourVersionItemId { get; set; }
     public DateTime LastVisitedAt { get; set; }
+}
+public class ArtifactDetailView
+{
+    public Guid RequestId { get; set; }
+    public int ArtifactId { get; set; }
+    public DateTime ViewedAt { get; set; }
 }
 public class RecognitionHistory
 {
@@ -35,6 +47,7 @@ public class RecognitionHistory
     public int? VisitId { get; set; }
     public int? ArtifactId { get; set; }
     public string Method { get; set; } = "qr";
+    public bool ConfirmedQrScan { get; set; }
     public bool IsSuccess { get; set; }
     public DateTime RecognizedAt { get; set; }
     public Guid RequestId { get; set; }
@@ -125,6 +138,13 @@ public class PointTransaction
     public string RefType { get; set; } = "";
     public long RefId { get; set; }
     public DateTime CreatedAt { get; set; }
+}
+public class RewardSettings
+{
+    public int Id { get; set; }
+    public int ScanPoints { get; set; }
+    public int CorrectAnswerPoints { get; set; }
+    public int TourPoints { get; set; }
 }
 public class Badge
 {

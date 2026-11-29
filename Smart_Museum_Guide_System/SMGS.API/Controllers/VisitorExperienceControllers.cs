@@ -52,10 +52,65 @@ public class TourController(ITourService service) : ExperienceControllerBase
     public async Task<IActionResult> Update(int id, UpdateTourRequest request) => Result(await service.UpdateStopsAsync(id, request, UserId, Admin));
     [HttpPost("{id:int}/publish"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
     public async Task<IActionResult> Publish(int id, RevisionRequest request) => Result(await service.PublishAsync(id, request.Revision, UserId, Admin));
+    [HttpDelete("{id:int}"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator)]
+    public async Task<IActionResult> Delete(int id) { await service.DeleteAsync(id, UserId, Admin, User.IsInRole(RoleNames.Curator)); return Result(new { deleted = true, id }); }
+    [HttpDelete("versions/{versionId:int}"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
+    public async Task<IActionResult> DeleteVersionDraft(int versionId) { await service.DeleteVersionDraftAsync(versionId, UserId, Admin); return Result(new { deleted = true, versionId }); }
+
+    // WF-02 (F04): Phiên bản TourVersion (Draft -> Submitted -> Approved/Rejected + PublicAt)
+    [HttpGet("{tourId:int}/public-version"), AllowAnonymous]
+    public async Task<IActionResult> GetPublicVersion(int tourId) => Result(await service.GetPublicTourVersionAsync(tourId));
+    [HttpGet("{tourId:int}/versions"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator)]
+    public async Task<IActionResult> ListVersions(int tourId) => Result(await service.ListVersionsAsync(tourId, UserId, Admin));
+    [HttpGet("{tourId:int}/versions/compare"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator)]
+    public async Task<IActionResult> CompareVersions(int tourId, [FromQuery] int toVersionId, [FromQuery] int? fromVersionId = null)
+        => Result(await service.CompareVersionsAsync(tourId, fromVersionId, toVersionId, UserId, Admin));
+    [HttpGet("versions/review-queue"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator)]
+    public async Task<IActionResult> ReviewQueue([FromQuery] int museumId, [FromQuery] string? status = null, int page = 1, int pageSize = 20)
+        => Result(await service.ListReviewQueueAsync(museumId, status, UserId, Admin, page, pageSize));
+    [HttpGet("versions/status-summary"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator)]
+    public async Task<IActionResult> StatusSummary([FromQuery] int museumId)
+        => Result(await service.GetStatusSummaryAsync(museumId, UserId, Admin));
+    [HttpGet("versions/{versionId:int}"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator)]
+    public async Task<IActionResult> GetVersionDetail(int versionId)
+        => Result(await service.GetVersionDetailAsync(versionId, UserId, Admin));
+    [HttpPost("versions/{versionId:int}/clone-to-draft"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
+    public async Task<IActionResult> CloneVersionToDraft(int versionId)
+        => Result(await service.CloneVersionToDraftAsync(versionId, UserId, Admin), 201);
+    [HttpPost("{tourId:int}/versions"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
+    public async Task<IActionResult> CreateVersionDraft(int tourId, CreateTourVersionRequest request) => Result(await service.CreateVersionDraftAsync(tourId, request, UserId, Admin), 201);
+    [HttpPut("versions/{versionId:int}"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
+    public async Task<IActionResult> UpdateVersionDraft(int versionId, TourRequest request) => Result(await service.UpdateVersionDraftAsync(versionId, request, UserId, Admin));
+    [HttpPost("versions/{versionId:int}/submit"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
+    public async Task<IActionResult> SubmitVersion(int versionId) => Result(await service.SubmitVersionAsync(versionId, UserId, Admin));
+    [HttpPost("versions/{versionId:int}/approve"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.Curator)]
+    public async Task<IActionResult> ApproveVersion(int versionId, ApproveTourVersionRequest request) => Result(await service.ApproveVersionAsync(versionId, request, UserId, Admin));
+    [HttpPost("versions/{versionId:int}/reject"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.Curator)]
+    public async Task<IActionResult> RejectVersion(int versionId, RejectTourVersionRequest request) => Result(await service.RejectVersionAsync(versionId, request, UserId, Admin));
+
+    // WF-02 (F05): Gợi ý tour theo sở thích + thời gian & lưu lộ trình (SavedRoute)
+    [HttpPost("recommendations"), AllowAnonymous]
+    public async Task<IActionResult> Recommend([FromQuery] int museumId, TourRecommendRequest request)
+    {
+        Guid? visitor = User.Identity?.IsAuthenticated == true && Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid)
+            ? uid
+            : null;
+        return Result(await service.RecommendAsync(museumId, request, visitor));
+    }
+
+    [HttpPost("saved-routes"), Authorize(Roles = RoleNames.Visitor)]
+    public async Task<IActionResult> SaveRoute(SaveRouteRequest request) => Result(await service.SaveRouteAsync(UserId, request), 201);
+    [HttpGet("saved-routes"), Authorize(Roles = RoleNames.Visitor)]
+    public async Task<IActionResult> ListSavedRoutes([FromQuery] int? museumId) => Result(await service.ListSavedRoutesAsync(UserId, museumId));
+    [HttpGet("saved-routes/{id:int}"), Authorize(Roles = RoleNames.Visitor)]
+    public async Task<IActionResult> GetSavedRoute(int id) => Result(await service.GetSavedRouteAsync(UserId, id));
 }
 [Route("api/recognitions"), Authorize(Roles = RoleNames.Visitor)]
 public class RecognitionController(IRecognitionService service) : ExperienceControllerBase
 {
+    [HttpGet("collection")]
+    public async Task<IActionResult> Collection(int? museumId = null, int page = 1, int pageSize = 4)
+        => Result(await service.GetCollectionAsync(UserId, museumId, page, pageSize));
     [HttpPost("qr")]
     public async Task<IActionResult> Scan(ScanQrRequest request) => Result(await service.RecordQrAsync(request, UserId));
     [HttpGet("me")]
@@ -66,6 +121,9 @@ public class VisitProgressController(IVisitProgressService service) : Experience
 {
     [HttpGet("progress")]
     public async Task<IActionResult> Get(int visitId) => Result(await service.GetProgressAsync(UserId, visitId));
+
+    [HttpPost("abandon")]
+    public async Task<IActionResult> Abandon(int visitId) => Result(await service.AbandonTourAsync(UserId, visitId));
 }
 [Route("api/visitor-navigation"), Authorize(Roles = RoleNames.Visitor)]
 public class VisitorNavigationController(IVisitorNavigationService service) : ExperienceControllerBase
@@ -98,6 +156,12 @@ public class DailyQuizController(IDailyQuizService service) : ExperienceControll
 {
     [HttpGet("today")]
     public async Task<IActionResult> Today() => Result(await service.GetTodayAsync(UserId));
+    [HttpPut("{id:long}/deferred")]
+    public async Task<IActionResult> Defer(long id, [FromQuery] bool deferred = true)
+    {
+        await service.SetDeferredAsync(id, deferred, UserId);
+        return Result(new { Saved = deferred });
+    }
 }
 [Route("api/quiz-attempts"), Authorize(Roles = RoleNames.Visitor)]
 public class QuizAttemptController(IQuizAttemptService service) : ExperienceControllerBase
@@ -116,6 +180,14 @@ public class QuizAttemptController(IQuizAttemptService service) : ExperienceCont
 [Route("api/gamification"), Authorize]
 public class GamificationController(IGamificationService service) : ExperienceControllerBase
 {
+    [HttpGet("settings"), Authorize(Roles = RoleNames.Admin)]
+    public async Task<IActionResult> Settings() => Result(await service.GetRatesAsync());
+    [HttpPut("settings"), Authorize(Roles = RoleNames.Admin)]
+    public async Task<IActionResult> Settings(RewardRates rates)
+    {
+        await service.SetRatesAsync(rates);
+        return Result(rates);
+    }
     [HttpGet("me/points"), Authorize(Roles = RoleNames.Visitor)]
     public async Task<IActionResult> Balance() => Result(new { Points = await service.GetBalanceAsync(UserId) });
     [HttpGet("me/transactions"), Authorize(Roles = RoleNames.Visitor)]

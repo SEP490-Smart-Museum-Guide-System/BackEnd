@@ -10,6 +10,7 @@ using SMGS.Domain.Constants;
 namespace SMGS.API.Controllers;
 
 [ApiController]
+[TypeFilter(typeof(MediaErrorFilter))]
 [Route("api/artifacts/{artifactId:int}")]
 [Produces("application/json")]
 public class ArtifactAssetsController(IArtifactAssetService assetService) : ControllerBase
@@ -78,7 +79,7 @@ public class ArtifactAssetsController(IArtifactAssetService assetService) : Cont
             return BadRequest(ResponseDto<object>.Fail("Vui lòng chọn file media để tải lên.", 400));
 
         await using var stream = new MemoryStream();
-        await file.CopyToAsync(stream);
+        await file.CopyToAsync(stream, HttpContext.RequestAborted);
 
         var response = await assetService.UploadMediaAsync(
             artifactId,
@@ -89,7 +90,7 @@ public class ArtifactAssetsController(IArtifactAssetService assetService) : Cont
             languageCode,
             sortOrder,
             CurrentUserId.Value,
-            IsAdmin);
+            IsAdmin, HttpContext.RequestAborted);
 
         if (response.Data is not null) WithAbsoluteUrl(response.Data);
         return StatusCode(response.StatusCode, response);
@@ -99,13 +100,24 @@ public class ArtifactAssetsController(IArtifactAssetService assetService) : Cont
     [HttpGet("media/{mediaId:int}/file")]
     public async Task<IActionResult> GetMediaFile(int artifactId, int mediaId)
     {
-        var response = await assetService.GetMediaFileAsync(artifactId, mediaId, CurrentUserId);
+        var response = await assetService.GetMediaFileAsync(artifactId, mediaId, CurrentUserId, HttpContext.RequestAborted);
         if (response.StatusCode != 200)
             return StatusCode(response.StatusCode, ResponseDto<object>.Fail(response.Message, response.StatusCode));
 
-        var (filePath, contentType, _) = response.Data;
+        var (content, contentType, _) = response.Data;
         Response.Headers.XContentTypeOptions = "nosniff";
-        return PhysicalFile(filePath, contentType, enableRangeProcessing: true);
+        Response.Headers.CacheControl = "private, no-store";
+        return File(content, contentType, enableRangeProcessing: true);
+    }
+
+    [AllowAnonymous]
+    [HttpGet("media/{mediaId:int}/playback-url")]
+    public async Task<IActionResult> GetMediaPlaybackUrl(int artifactId, int mediaId)
+    {
+        var response = await assetService.GetMediaPlaybackUrlAsync(
+            artifactId, mediaId, CurrentUserId, HttpContext.RequestAborted);
+        Response.Headers.CacheControl = "no-store";
+        return StatusCode(response.StatusCode, response);
     }
 
     [Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
@@ -150,10 +162,9 @@ public class ArtifactAssetsController(IArtifactAssetService assetService) : Cont
         if (CurrentUserId is null)
             return Unauthorized(ResponseDto<object>.Fail("Vui lòng đăng nhập.", 401));
         if (file is null || file.Length == 0)
-            return BadRequest(ResponseDto<object>.Fail("Vui lòng chọn file mô hình 3D (.glb hoặc .gltf).", 400));
+            return BadRequest(ResponseDto<object>.Fail("Vui lòng chọn file mô hình 3D (.glb).", 400));
 
-        await using var stream = new MemoryStream();
-        await file.CopyToAsync(stream);
+        await using var stream = file.OpenReadStream();
 
         var settings = new Update3DModelSettingsRequestDto
         {
@@ -167,11 +178,13 @@ public class ArtifactAssetsController(IArtifactAssetService assetService) : Cont
 
         var response = await assetService.UploadOrReplace3DModelAsync(
             artifactId,
-            stream.ToArray(),
+            stream,
+            file.Length,
+            file.ContentType,
             file.FileName,
             settings,
             CurrentUserId.Value,
-            IsAdmin);
+            IsAdmin, HttpContext.RequestAborted);
 
         if (response.Data is not null) WithAbsoluteUrl(response.Data);
         return StatusCode(response.StatusCode, response);
@@ -191,17 +204,34 @@ public class ArtifactAssetsController(IArtifactAssetService assetService) : Cont
         return StatusCode(response.StatusCode, response);
     }
 
+    [Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
+    [HttpPut("model-3d/sketchfab")]
+    public async Task<IActionResult> LinkSketchfabModel(int artifactId, [FromBody] SketchfabModelLinkRequest request)
+    {
+        if (CurrentUserId is null)
+            return Unauthorized(ResponseDto<object>.Fail("Vui lòng đăng nhập.", 401));
+        var response = await assetService.LinkSketchfabModelAsync(artifactId, request.Url ?? "", CurrentUserId.Value, IsAdmin);
+        if (response.Data is not null) WithAbsoluteUrl(response.Data);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    public sealed class SketchfabModelLinkRequest
+    {
+        public string? Url { get; set; }
+    }
+
     [AllowAnonymous]
     [HttpGet("model-3d/file")]
     public async Task<IActionResult> Get3DModelFile(int artifactId)
     {
-        var response = await assetService.Get3DModelFileAsync(artifactId, CurrentUserId);
+        var response = await assetService.Get3DModelFileAsync(artifactId, CurrentUserId, HttpContext.RequestAborted);
         if (response.StatusCode != 200)
             return StatusCode(response.StatusCode, ResponseDto<object>.Fail(response.Message, response.StatusCode));
 
-        var (filePath, contentType, _) = response.Data;
+        var (content, contentType, _) = response.Data;
         Response.Headers.XContentTypeOptions = "nosniff";
-        return PhysicalFile(filePath, contentType, enableRangeProcessing: true);
+        Response.Headers.CacheControl = "private, no-store";
+        return File(content, contentType, enableRangeProcessing: true);
     }
 
     [Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
@@ -311,6 +341,15 @@ public class ArtifactAssetsController(IArtifactAssetService assetService) : Cont
                     const modelBox = document.getElementById('model-container');
                     if (viewerData.model3D) {
                         const m = viewerData.model3D;
+                        if (m.fileFormat === 'sketchfab' && /^https:\/\/sketchfab\.com\/models\/[0-9a-f]{32}\/embed$/i.test(m.modelUrl)) {
+                            const frame = document.createElement('iframe');
+                            frame.src = m.modelUrl;
+                            frame.title = 'Mô hình hiện vật 3D';
+                            frame.allow = 'autoplay; fullscreen; xr-spatial-tracking';
+                            frame.allowFullscreen = true;
+                            frame.style.cssText = 'width:100%;height:480px;border:0;border-radius:10px';
+                            modelBox.replaceChildren(frame);
+                        } else {
                         modelBox.innerHTML = `
                             <model-viewer src="${m.modelUrl}"
                                 ${m.posterUrl ? `poster="${m.posterUrl}"` : ''}
@@ -322,6 +361,7 @@ public class ArtifactAssetsController(IArtifactAssetService assetService) : Cont
                             <div style="margin-top:8px; font-size:13px; color:#94a3b8;">
                                 File: <b>${m.fileName}</b> (${m.fileFormat.toUpperCase()}, ${(m.fileSize / 1024).toFixed(1)} KB) • Scale: ${m.scale}x
                             </div>`;
+                        }
                     } else {
                         modelBox.innerHTML = `<div class="empty">Hiện vật này chưa upload mô hình 3D (.glb / .gltf). Hãy upload tại POST /api/artifacts/${artifactId}/model-3d rồi tải lại trang.</div>`;
                     }

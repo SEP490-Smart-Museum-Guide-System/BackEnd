@@ -1,0 +1,950 @@
+// Generated from ApplicationDbContext by tools/SMGS.SchemaExport.
+// Backend only; AI Vision / Scan manage separate schemas. SQL is authoritative for filtered indexes/defaults/checks.
+
+Table "artifact_3d_models" {
+  "Id" "integer" [not null]
+  "ArtifactId" "integer" [not null]
+  "AutoRotate" "boolean" [not null]
+  "CameraOrbit" "character varying(100)"
+  "ContentType" "character varying(100)" [not null]
+  "FieldOfView" "character varying(50)"
+  "FileFormat" "character varying(20)" [not null]
+  "FileName" "character varying(300)" [not null]
+  "FileSize" "bigint" [not null]
+  "Name" "character varying(300)" [not null]
+  "PosterUrl" "character varying(1000)"
+  "Scale" "numeric(10,4)" [not null]
+  "StorageKey" "character varying(200)" [not null]
+  "UpdatedAt" "timestamptz" [not null]
+  "UpdatedBy" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_artifact_3d_models_ArtifactId", unique]
+  }
+}
+
+Table "artifact_content_versions" {
+  "Id" "integer" [not null]
+  "ArtifactContentId" "integer" [not null]
+  "AudioUrl" "character varying(1000)"
+  "CreatedAt" "timestamp with time zone" [not null]
+  "CreatedBy" "uuid" [not null]
+  "Description" "text" [not null]
+  "IsAiGenerated" "boolean" [not null]
+  "IsCurrent" "boolean" [not null]
+  "NarrationText" "text"
+  "PublishedAt" "timestamp with time zone"
+  "ReviewNote" "character varying(2000)"
+  "ReviewedAt" "timestamp with time zone"
+  "ReviewedBy" "uuid"
+  "Status" "character varying(30)" [not null]
+  "Title" "character varying(300)" [not null]
+  "VersionNo" "integer" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ArtifactContentId") [name: "IX_artifact_content_versions_ArtifactContentId", unique]
+    ("ArtifactContentId", "VersionNo") [name: "IX_artifact_content_versions_ArtifactContentId_VersionNo", unique]
+    ("CreatedBy") [name: "IX_artifact_content_versions_CreatedBy"]
+    ("ReviewedBy") [name: "IX_artifact_content_versions_ReviewedBy"]
+  }
+}
+
+Table "artifact_contents" {
+  "Id" "integer" [not null]
+  "ArtifactId" "integer" [not null]
+  "LanguageCode" "character varying(35)" [not null]
+  "Revision" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId", "LanguageCode") [name: "IX_artifact_contents_ArtifactId_LanguageCode", unique]
+  }
+}
+
+Table "artifact_medias" {
+  "Id" "integer" [not null]
+  "ArtifactId" "integer" [not null]
+  "ContentType" "character varying(100)" [not null]
+  "CreatedAt" "timestamptz" [not null]
+  "CreatedBy" "uuid" [not null]
+  "FileName" "character varying(300)" [not null]
+  "FileSize" "bigint" [not null]
+  "LanguageCode" "character varying(35)"
+  "MediaType" "character varying(30)" [not null]
+  "SortOrder" "integer" [not null]
+  "StorageKey" "character varying(200)" [not null]
+  "Title" "character varying(300)" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_artifact_medias_ArtifactId"]
+  }
+}
+
+Table "artifact_topics" {
+  "ArtifactId" "integer" [not null]
+  "TopicId" "integer" [not null]
+  "AssignedAt" "timestamptz" [not null]
+  indexes {
+    ("ArtifactId", "TopicId") [pk]
+    ("TopicId") [name: "IX_artifact_topics_TopicId"]
+  }
+}
+
+Table "artifacts" {
+  "Id" "integer" [not null]
+  "AccessLevel" "character varying(20)" [not null]
+  "Code" "character varying(100)"
+  "CreatedAt" "timestamptz" [not null]
+  "GalleryId" "integer"
+  "IsActive" "boolean" [not null]
+  "MapIcon" "character varying(500)"
+  "MapNodeId" "integer"
+  "MapX" "real"
+  "MapY" "real"
+  "MuseumId" "integer" [not null]
+  "Name" "character varying(300)" [not null]
+  "QrCode" "character varying(200)"
+  indexes {
+    ("Id") [pk]
+    ("GalleryId") [name: "IX_artifacts_GalleryId"]
+    ("MuseumId") [name: "IX_artifacts_MuseumId"]
+    ("QrCode") [name: "IX_artifacts_QrCode", unique]
+  }
+}
+
+Table "badges" {
+  "Id" "integer" [not null]
+  "Code" "character varying(50)" [not null]
+  "MuseumId" "integer"
+  "Name" "character varying(200)" [not null]
+  "RuleJson" "jsonb" [not null]
+  indexes {
+    ("Id") [pk]
+    ("Code") [name: "IX_badges_Code", unique]
+    ("MuseumId") [name: "IX_badges_MuseumId"]
+  }
+}
+
+Table "buildings" {
+  "Id" "integer" [not null]
+  "MuseumId" "integer" [not null]
+  "Name" "character varying(200)" [not null]
+  indexes {
+    ("Id") [pk]
+    ("MuseumId") [name: "IX_buildings_MuseumId"]
+  }
+}
+
+Table "cities" {
+  "Code" "character varying(2)" [not null]
+  "Name" "character varying(100)" [not null]
+  indexes {
+    ("Code") [pk]
+  }
+}
+
+Table "commerce_products" {
+  "Id" "integer" [not null]
+  "Currency" "character varying(3)" [not null]
+  "IsActive" "boolean" [not null]
+  "Kind" "character varying(20)" [not null]
+  "MuseumId" "integer" [not null]
+  "Name" "character varying(200)" [not null]
+  "Price" "numeric(18,2)" [not null]
+  "ResourceIdsJson" "text" [not null]
+  "Seats" "integer" [not null]
+  "ValidityHours" "integer"
+  "ValidityStartsAt" "text"
+  indexes {
+    ("Id") [pk]
+    ("MuseumId") [name: "IX_commerce_products_MuseumId"]
+  }
+}
+
+Table "commerce_resources" {
+  "Id" "integer" [not null]
+  "AccessLevel" "character varying(20)" [not null]
+  "ArtifactId" "integer"
+  "Kind" "character varying(20)" [not null]
+  "MuseumId" "integer" [not null]
+  "Name" "character varying(200)" [not null]
+  "ScopeReference" "character varying(200)"
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_commerce_resources_ArtifactId", unique]
+    ("MuseumId") [name: "IX_commerce_resources_MuseumId"]
+  }
+}
+
+Table "complaints" {
+  "Id" "integer" [not null]
+  "AssignedTo" "uuid"
+  "Body" "character varying(5000)" [not null]
+  "CreatedAt" "timestamptz" [not null]
+  "ResolutionNote" "character varying(2000)"
+  "ResolvedAt" "timestamptz"
+  "Status" "character varying(20)" [not null]
+  "Subject" "character varying(300)" [not null]
+  "UpdatedAt" "timestamptz"
+  "VisitorId" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("AssignedTo") [name: "IX_complaints_AssignedTo"]
+    ("Status") [name: "IX_complaints_Status"]
+    ("VisitorId") [name: "IX_complaints_VisitorId"]
+  }
+}
+
+Table "daily_quiz_entries" {
+  "Id" "bigint" [not null]
+  "ArtifactId" "integer" [not null]
+  "CreatedAt" "timestamp with time zone" [not null]
+  "EntryDate" "date" [not null]
+  "QuizId" "integer" [not null]
+  "RecognitionId" "bigint" [not null]
+  "Status" "character varying(20)" [not null]
+  "UserId" "uuid" [not null]
+  "VisitId" "integer"
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_daily_quiz_entries_ArtifactId"]
+    ("QuizId") [name: "IX_daily_quiz_entries_QuizId"]
+    ("RecognitionId") [name: "IX_daily_quiz_entries_RecognitionId"]
+    ("UserId", "QuizId", "EntryDate") [name: "IX_daily_quiz_entries_UserId_QuizId_EntryDate", unique]
+    ("VisitId") [name: "IX_daily_quiz_entries_VisitId"]
+  }
+}
+
+Table "floors" {
+  "Id" "integer" [not null]
+  "BuildingId" "integer" [not null]
+  "LevelNo" "integer" [not null]
+  "MapImageUrl" "character varying(1000)"
+  "Name" "character varying(200)"
+  indexes {
+    ("Id") [pk]
+    ("BuildingId", "LevelNo") [name: "IX_floors_BuildingId_LevelNo", unique]
+  }
+}
+
+Table "galleries" {
+  "Id" "integer" [not null]
+  "Description" "text"
+  "FloorId" "integer" [not null]
+  "Name" "character varying(300)" [not null]
+  indexes {
+    ("Id") [pk]
+    ("FloorId") [name: "IX_galleries_FloorId"]
+  }
+}
+
+Table "indoor_maps" {
+  "Id" "integer" [not null]
+  "FloorId" "integer"
+  "ImageHeight" "integer" [not null]
+  "ImageKey" "text"
+  "ImageWidth" "integer" [not null]
+  "MuseumId" "integer" [not null]
+  "Name" "character varying(200)" [not null]
+  "PublishedAt" "timestamp with time zone"
+  "PublishedJson" "jsonb"
+  "Revision" "integer" [not null]
+  indexes {
+    ("Id") [pk]
+    ("FloorId") [name: "IX_indoor_maps_FloorId", unique]
+    ("MuseumId") [name: "IX_indoor_maps_MuseumId", unique]
+  }
+}
+
+Table "map_edges" {
+  "Id" "uuid" [not null]
+  "Bidirectional" "boolean" [not null]
+  "FromNodeId" "uuid" [not null]
+  "IndoorMapId" "integer" [not null]
+  "IsAccessible" "boolean" [not null]
+  "ToNodeId" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("IndoorMapId", "FromNodeId", "ToNodeId") [name: "IX_map_edges_IndoorMapId_FromNodeId_ToNodeId", unique]
+    ("IndoorMapId", "ToNodeId") [name: "IX_map_edges_IndoorMapId_ToNodeId"]
+  }
+}
+
+Table "map_markers" {
+  "Id" "uuid" [not null]
+  "ArtifactId" "integer"
+  "GalleryId" "integer"
+  "IndoorMapId" "integer" [not null]
+  "IsActive" "boolean" [not null]
+  "IsDestination" "boolean" [not null]
+  "Label" "character varying(200)" [not null]
+  "NodeId" "uuid"
+  "Type" "character varying(30)" [not null]
+  "X" "double precision" [not null]
+  "Y" "double precision" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_map_markers_ArtifactId"]
+    ("GalleryId") [name: "IX_map_markers_GalleryId"]
+    ("IndoorMapId", "NodeId") [name: "IX_map_markers_IndoorMapId_NodeId"]
+  }
+}
+
+Table "map_nodes" {
+  "Id" "uuid" [not null]
+  "IndoorMapId" "integer" [not null]
+  "Label" "character varying(200)" [not null]
+  "Type" "character varying(30)" [not null]
+  "X" "double precision" [not null]
+  "Y" "double precision" [not null]
+  indexes {
+    ("Id") [pk]
+  }
+}
+
+Table "museum_passes" {
+  "Id" "uuid" [not null]
+  "ClaimedAt" "timestamp with time zone" [not null]
+  "OrderId" "uuid" [not null]
+  "RevokedAt" "timestamp with time zone"
+  "UserId" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("OrderId", "UserId") [name: "IX_museum_passes_OrderId_UserId", unique]
+    ("UserId") [name: "IX_museum_passes_UserId"]
+  }
+}
+
+Table "museum_presence" {
+  "Id" "bigint" [not null]
+  "MapId" "integer" [not null]
+  "MapRevision" "integer" [not null]
+  "MarkerId" "uuid" [not null]
+  "MuseumId" "integer" [not null]
+  "ObservedAt" "timestamp with time zone" [not null]
+  "RequestId" "uuid" [not null]
+  "UserId" "uuid" [not null]
+  "VisitId" "integer"
+  indexes {
+    ("Id") [pk]
+    ("MapId") [name: "IX_museum_presence_MapId"]
+    ("MuseumId") [name: "IX_museum_presence_MuseumId"]
+    ("UserId", "MuseumId", "ObservedAt") [name: "IX_museum_presence_UserId_MuseumId_ObservedAt"]
+    ("UserId", "RequestId") [name: "IX_museum_presence_UserId_RequestId", unique]
+    ("VisitId") [name: "IX_museum_presence_VisitId"]
+  }
+}
+
+Table "museums" {
+  "Id" "integer" [not null]
+  "Address" "character varying(500)"
+  "CityCode" "character varying(2)"
+  "CoverImageUrl" "character varying(1000)"
+  "CreatedAt" "timestamptz" [not null]
+  "Description" "text"
+  "IndoorLayout" "character varying(20)" [not null]
+  "IsActive" "boolean" [not null]
+  "Latitude" "numeric(9,6)"
+  "Longitude" "numeric(9,6)"
+  "Name" "character varying(200)" [not null]
+  "OpeningHours" "character varying(500)"
+  indexes {
+    ("Id") [pk]
+    ("CityCode") [name: "IX_museums_CityCode"]
+  }
+}
+
+Table "payment_attempts" {
+  "Id" "uuid" [not null]
+  "CompletedAt" "timestamp with time zone"
+  "ConfirmedBy" "uuid"
+  "CreatedAt" "timestamp with time zone" [not null]
+  "FailureReason" "text"
+  "OrderId" "uuid" [not null]
+  "Reference" "text"
+  "Status" "text" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ConfirmedBy") [name: "IX_payment_attempts_ConfirmedBy"]
+    ("OrderId") [name: "IX_payment_attempts_pending", unique]
+    ("Reference") [name: "IX_payment_attempts_Reference", unique]
+    ("OrderId") [name: "IX_payment_attempts_success", unique]
+  }
+}
+
+Table "personalized_tours" {
+  "Id" "uuid" [not null]
+  "CreatedAt" "timestamp with time zone" [not null]
+  "MuseumId" "integer" [not null]
+  "OwnerId" "uuid" [not null]
+  "SnapshotJson" "jsonb" [not null]
+  indexes {
+    ("Id") [pk]
+    ("MuseumId") [name: "IX_personalized_tours_MuseumId"]
+    ("OwnerId", "CreatedAt") [name: "IX_personalized_tours_OwnerId_CreatedAt"]
+  }
+}
+
+Table "point_transactions" {
+  "Id" "bigint" [not null]
+  "CreatedAt" "timestamp with time zone" [not null]
+  "Points" "integer" [not null]
+  "Reason" "character varying(50)" [not null]
+  "RefId" "bigint" [not null]
+  "RefType" "character varying(50)" [not null]
+  "UserId" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("UserId", "Reason", "RefType", "RefId") [name: "IX_point_transactions_UserId_Reason_RefType_RefId", unique]
+  }
+}
+
+Table "purchase_invoices" {
+  "Id" "uuid" [not null]
+  "Amount" "numeric(18,2)" [not null]
+  "BuyerDetailsJson" "text" [not null]
+  "BuyerName" "text" [not null]
+  "Currency" "text" [not null]
+  "IssuedAt" "timestamp with time zone" [not null]
+  "Number" "text" [not null]
+  "OrderId" "uuid" [not null]
+  "ProductKind" "text" [not null]
+  "ProductName" "text" [not null]
+  "Seats" "integer" [not null]
+  indexes {
+    ("Id") [pk]
+    ("Number") [name: "IX_purchase_invoices_Number", unique]
+    ("OrderId") [name: "IX_purchase_invoices_OrderId", unique]
+  }
+}
+
+Table "purchase_orders" {
+  "Id" "uuid" [not null]
+  "Amount" "numeric(18,2)" [not null]
+  "BuyerDetailsJson" "text" [not null]
+  "BuyerId" "uuid" [not null]
+  "BuyerName" "text" [not null]
+  "CreatedAt" "timestamp with time zone" [not null]
+  "Currency" "character varying(3)" [not null]
+  "ExpiresAt" "timestamp with time zone"
+  "GroupKeyHash" "character varying(64)"
+  "MuseumId" "integer" [not null]
+  "PaidAt" "timestamp with time zone"
+  "ProductId" "integer" [not null]
+  "ProductKind" "text" [not null]
+  "ProductName" "text" [not null]
+  "ResourceIdsJson" "text" [not null]
+  "Seats" "integer" [not null]
+  "Status" "text" [not null]
+  "ValidityHours" "integer" [not null]
+  "ValidityStartsAt" "text" [not null]
+  indexes {
+    ("Id") [pk]
+    ("BuyerId", "CreatedAt") [name: "IX_purchase_orders_BuyerId_CreatedAt"]
+    ("GroupKeyHash") [name: "IX_purchase_orders_GroupKeyHash", unique]
+    ("MuseumId", "PaidAt") [name: "IX_purchase_orders_MuseumId_PaidAt"]
+    ("ProductId") [name: "IX_purchase_orders_ProductId"]
+  }
+}
+
+Table "question_options" {
+  "Id" "integer" [not null]
+  "Content" "character varying(1000)" [not null]
+  "IsCorrect" "boolean" [not null]
+  "OrderNo" "integer" [not null]
+  "QuestionId" "integer" [not null]
+  indexes {
+    ("Id") [pk]
+    ("QuestionId") [name: "IX_question_options_QuestionId"]
+  }
+}
+
+Table "questions" {
+  "Id" "integer" [not null]
+  "ArtifactId" "integer" [not null]
+  "Content" "character varying(4000)" [not null]
+  "CreatedAt" "timestamp with time zone" [not null]
+  "CreatedBy" "uuid" [not null]
+  "Explanation" "character varying(4000)" [not null]
+  "LanguageCode" "character varying(35)" [not null]
+  "ReviewNote" "character varying(1000)"
+  "ReviewedAt" "timestamp with time zone"
+  "ReviewedBy" "uuid"
+  "Status" "character varying(20)" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_questions_ArtifactId"]
+    ("CreatedBy") [name: "IX_questions_CreatedBy"]
+    ("ReviewedBy") [name: "IX_questions_ReviewedBy"]
+  }
+}
+
+Table "quiz_attempt_answers" {
+  "Id" "bigint" [not null]
+  "AnsweredAt" "timestamp with time zone"
+  "AttemptId" "bigint" [not null]
+  "IsCorrect" "boolean" [not null]
+  "OrderNo" "integer" [not null]
+  "Points" "integer" [not null]
+  "QuestionId" "integer" [not null]
+  "SelectedOptionId" "integer"
+  indexes {
+    ("Id") [pk]
+    ("AttemptId", "QuestionId") [name: "IX_quiz_attempt_answers_AttemptId_QuestionId", unique]
+    ("QuestionId") [name: "IX_quiz_attempt_answers_QuestionId"]
+    ("SelectedOptionId") [name: "IX_quiz_attempt_answers_SelectedOptionId"]
+  }
+}
+
+Table "quiz_attempts" {
+  "Id" "bigint" [not null]
+  "CompletedAt" "timestamp with time zone"
+  "CorrectCount" "integer" [not null]
+  "DailyEntryId" "bigint" [not null]
+  "Mode" "character varying(20)" [not null]
+  "QuizId" "integer" [not null]
+  "Score" "integer" [not null]
+  "StartedAt" "timestamp with time zone" [not null]
+  "Status" "character varying(20)" [not null]
+  "TotalQuestions" "integer" [not null]
+  "UserId" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("DailyEntryId") [name: "IX_quiz_attempts_DailyEntryId", unique]
+    ("QuizId") [name: "IX_quiz_attempts_QuizId"]
+    ("UserId") [name: "IX_quiz_attempts_UserId"]
+  }
+}
+
+Table "quiz_questions" {
+  "QuizId" "integer" [not null]
+  "QuestionId" "integer" [not null]
+  indexes {
+    ("QuizId", "QuestionId") [pk]
+    ("QuestionId") [name: "IX_quiz_questions_QuestionId"]
+  }
+}
+
+Table "quizzes" {
+  "Id" "integer" [not null]
+  "ArtifactId" "integer" [not null]
+  "CreatedAt" "timestamp with time zone" [not null]
+  "CreatedBy" "uuid" [not null]
+  "QuestionsPerAttempt" "integer" [not null]
+  "Status" "character varying(20)" [not null]
+  "Title" "character varying(200)" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_quizzes_ArtifactId"]
+    ("CreatedBy") [name: "IX_quizzes_CreatedBy"]
+  }
+}
+
+Table "recognition_history" {
+  "Id" "bigint" [not null]
+  "ArtifactId" "integer"
+  "IsSuccess" "boolean" [not null]
+  "Method" "character varying(20)" [not null]
+  "RecognizedAt" "timestamp with time zone" [not null]
+  "RequestId" "uuid" [not null]
+  "UserId" "uuid" [not null]
+  "VisitId" "integer"
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_recognition_history_ArtifactId"]
+    ("UserId", "RecognizedAt") [name: "IX_recognition_history_UserId_RecognizedAt"]
+    ("UserId", "RequestId") [name: "IX_recognition_history_UserId_RequestId", unique]
+    ("VisitId") [name: "IX_recognition_history_VisitId"]
+  }
+}
+
+Table "RoleClaims" {
+  "Id" "integer" [not null]
+  "ClaimType" "text"
+  "ClaimValue" "text"
+  "RoleId" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("RoleId") [name: "IX_RoleClaims_RoleId"]
+  }
+}
+
+Table "Roles" {
+  "Id" "uuid" [not null]
+  "ConcurrencyStamp" "text"
+  "Name" "character varying(256)"
+  "NormalizedName" "character varying(256)"
+  indexes {
+    ("Id") [pk]
+    ("NormalizedName") [name: "RoleNameIndex", unique]
+  }
+}
+
+Table "saved_routes" {
+  "Id" "integer" [not null]
+  "AvailableMinutes" "integer" [not null]
+  "Explanation" "character varying(1000)" [not null]
+  "MuseumId" "integer" [not null]
+  "SavedAt" "timestamp with time zone" [not null]
+  "Score" "double precision" [not null]
+  "TopicIdsJson" "character varying(1000)" [not null]
+  "TourId" "integer" [not null]
+  "TourVersionId" "integer" [not null]
+  "VisitorId" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("MuseumId") [name: "IX_saved_routes_MuseumId"]
+    ("TourId") [name: "IX_saved_routes_TourId"]
+    ("TourVersionId") [name: "IX_saved_routes_TourVersionId"]
+    ("VisitorId", "MuseumId", "SavedAt") [name: "IX_saved_routes_VisitorId_MuseumId_SavedAt"]
+  }
+}
+
+Table "staff_assignments" {
+  "Id" "integer" [not null]
+  "ArtifactId" "integer"
+  "AssignedAt" "timestamp with time zone" [not null]
+  "GalleryId" "integer"
+  "MuseumId" "integer" [not null]
+  "UserId" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_staff_assignments_ArtifactId"]
+    ("GalleryId") [name: "IX_staff_assignments_GalleryId"]
+    ("MuseumId") [name: "IX_staff_assignments_MuseumId"]
+    ("UserId", "MuseumId") [name: "IX_staff_assignments_UserId_MuseumId", unique]
+  }
+}
+
+Table "staff_responses" {
+  "Id" "integer" [not null]
+  "Content" "character varying(2000)" [not null]
+  "CreatedAt" "timestamptz" [not null]
+  "FeedbackId" "integer" [not null]
+  "RespondedBy" "uuid" [not null]
+  "UpdatedAt" "timestamptz"
+  indexes {
+    ("Id") [pk]
+    ("FeedbackId") [name: "IX_staff_responses_FeedbackId", unique]
+    ("RespondedBy") [name: "IX_staff_responses_RespondedBy"]
+  }
+}
+
+Table "topics" {
+  "Id" "integer" [not null]
+  "CreatedAt" "timestamptz" [not null]
+  "Description" "character varying(2000)"
+  "IsActive" "boolean" [not null]
+  "MuseumId" "integer" [not null]
+  "Name" "character varying(200)" [not null]
+  indexes {
+    ("Id") [pk]
+    ("MuseumId", "Name") [name: "IX_topics_MuseumId_Name", unique]
+  }
+}
+
+Table "tour_items" {
+  "Id" "integer" [not null]
+  "ArtifactId" "integer" [not null]
+  "OrderNo" "integer" [not null]
+  "TourId" "integer" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_tour_items_ArtifactId"]
+    ("TourId", "ArtifactId") [name: "IX_tour_items_TourId_ArtifactId", unique]
+    ("TourId", "OrderNo") [name: "IX_tour_items_TourId_OrderNo", unique]
+  }
+}
+
+Table "tour_version_items" {
+  "Id" "integer" [not null]
+  "ArtifactId" "integer" [not null]
+  "OrderNo" "integer" [not null]
+  "TourVersionId" "integer" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_tour_version_items_ArtifactId"]
+    ("TourVersionId", "ArtifactId") [name: "IX_tour_version_items_TourVersionId_ArtifactId", unique]
+    ("TourVersionId", "OrderNo") [name: "IX_tour_version_items_TourVersionId_OrderNo", unique]
+  }
+}
+
+Table "tour_versions" {
+  "Id" "integer" [not null]
+  "CreatedAt" "timestamp with time zone" [not null]
+  "CreatedBy" "uuid" [not null]
+  "Description" "character varying(4000)" [not null]
+  "EstimatedMinutes" "integer" [not null]
+  "PublicAt" "timestamp with time zone"
+  "ReviewNote" "character varying(1000)"
+  "ReviewedAt" "timestamp with time zone"
+  "ReviewedBy" "uuid"
+  "Status" "character varying(20)" [not null]
+  "SubmittedAt" "timestamp with time zone"
+  "SubmittedBy" "uuid"
+  "Title" "character varying(200)" [not null]
+  "TourId" "integer" [not null]
+  "VersionNo" "integer" [not null]
+  indexes {
+    ("Id") [pk]
+    ("CreatedBy") [name: "IX_tour_versions_CreatedBy"]
+    ("ReviewedBy") [name: "IX_tour_versions_ReviewedBy"]
+    ("SubmittedBy") [name: "IX_tour_versions_SubmittedBy"]
+    ("TourId", "Status", "PublicAt") [name: "IX_tour_versions_TourId_Status_PublicAt"]
+    ("TourId", "VersionNo") [name: "IX_tour_versions_TourId_VersionNo", unique]
+  }
+}
+
+Table "tours" {
+  "Id" "integer" [not null]
+  "CreatedAt" "timestamp with time zone" [not null]
+  "CreatedBy" "uuid" [not null]
+  "Description" "character varying(4000)" [not null]
+  "EstimatedMinutes" "integer" [not null]
+  "MuseumId" "integer" [not null]
+  "Revision" "integer" [not null]
+  "Status" "character varying(20)" [not null]
+  "Title" "character varying(200)" [not null]
+  indexes {
+    ("Id") [pk]
+    ("CreatedBy") [name: "IX_tours_CreatedBy"]
+    ("MuseumId") [name: "IX_tours_MuseumId"]
+  }
+}
+
+Table "user_badges" {
+  "UserId" "uuid" [not null]
+  "BadgeId" "integer" [not null]
+  "AwardedAt" "timestamp with time zone" [not null]
+  indexes {
+    ("UserId", "BadgeId") [pk]
+    ("BadgeId") [name: "IX_user_badges_BadgeId"]
+  }
+}
+
+Table "UserClaims" {
+  "Id" "integer" [not null]
+  "ClaimType" "text"
+  "ClaimValue" "text"
+  "UserId" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("UserId") [name: "IX_UserClaims_UserId"]
+  }
+}
+
+Table "UserLogins" {
+  "LoginProvider" "text" [not null]
+  "ProviderKey" "text" [not null]
+  "ProviderDisplayName" "text"
+  "UserId" "uuid" [not null]
+  indexes {
+    ("LoginProvider", "ProviderKey") [pk]
+    ("UserId") [name: "IX_UserLogins_UserId"]
+  }
+}
+
+Table "UserRoles" {
+  "UserId" "uuid" [not null]
+  "RoleId" "uuid" [not null]
+  indexes {
+    ("UserId", "RoleId") [pk]
+    ("RoleId") [name: "IX_UserRoles_RoleId"]
+  }
+}
+
+Table "Users" {
+  "Id" "uuid" [not null]
+  "AccessFailedCount" "integer" [not null]
+  "ConcurrencyStamp" "text"
+  "CreatedAt" "timestamp with time zone" [not null]
+  "Email" "character varying(256)"
+  "EmailConfirmed" "boolean" [not null]
+  "FullName" "character varying(200)" [not null]
+  "IsActive" "boolean" [not null]
+  "LockoutEnabled" "boolean" [not null]
+  "LockoutEnd" "timestamp with time zone"
+  "NormalizedEmail" "character varying(256)"
+  "NormalizedUserName" "character varying(256)"
+  "PasswordHash" "text"
+  "PhoneNumber" "text"
+  "PhoneNumberConfirmed" "boolean" [not null]
+  "SecurityStamp" "text"
+  "TwoFactorEnabled" "boolean" [not null]
+  "UserName" "character varying(256)"
+  indexes {
+    ("Id") [pk]
+    ("NormalizedEmail") [name: "EmailIndex", unique]
+    ("NormalizedUserName") [name: "UserNameIndex", unique]
+  }
+}
+
+Table "UserTokens" {
+  "UserId" "uuid" [not null]
+  "LoginProvider" "text" [not null]
+  "Name" "text" [not null]
+  "Value" "text"
+  indexes {
+    ("UserId", "LoginProvider", "Name") [pk]
+  }
+}
+
+Table "visit_feedbacks" {
+  "Id" "integer" [not null]
+  "ChatbotRating" "integer"
+  "Comment" "character varying(2000)"
+  "ContentRating" "integer"
+  "CreatedAt" "timestamptz" [not null]
+  "ModerationNote" "character varying(1000)"
+  "ModerationStatus" "character varying(20)" [not null]
+  "OverallRating" "integer" [not null]
+  "TourRating" "integer"
+  "UpdatedAt" "timestamptz"
+  "VisitId" "integer" [not null]
+  indexes {
+    ("Id") [pk]
+    ("VisitId") [name: "IX_visit_feedbacks_VisitId", unique]
+  }
+}
+
+Table "visit_items" {
+  "Id" "integer" [not null]
+  "ArtifactId" "integer" [not null]
+  "LastVisitedAt" "timestamp with time zone" [not null]
+  "TourItemId" "integer"
+  "TourVersionItemId" "integer"
+  "VisitId" "integer" [not null]
+  indexes {
+    ("Id") [pk]
+    ("ArtifactId") [name: "IX_visit_items_ArtifactId"]
+    ("TourItemId") [name: "IX_visit_items_TourItemId"]
+    ("TourVersionItemId") [name: "IX_visit_items_TourVersionItemId"]
+    ("VisitId", "ArtifactId") [name: "IX_visit_items_VisitId_ArtifactId", unique]
+  }
+}
+
+Table "visits" {
+  "Id" "integer" [not null]
+  "CompletedAt" "timestamptz"
+  "MuseumId" "integer" [not null]
+  "PersonalizedTourId" "uuid"
+  "StartedAt" "timestamptz" [not null]
+  "Status" "character varying(20)" [not null]
+  "TourId" "integer"
+  "TourVersionId" "integer"
+  "VisitorId" "uuid" [not null]
+  indexes {
+    ("Id") [pk]
+    ("MuseumId") [name: "IX_visits_MuseumId"]
+    ("PersonalizedTourId") [name: "IX_visits_PersonalizedTourId"]
+    ("TourId") [name: "IX_visits_TourId"]
+    ("TourVersionId") [name: "IX_visits_TourVersionId"]
+    ("VisitorId", "MuseumId", "Status") [name: "IX_visits_VisitorId_MuseumId_Status"]
+  }
+}
+
+Ref: "artifact_3d_models".("ArtifactId") > "artifacts".("Id")
+Ref: "artifact_content_versions".("ArtifactContentId") > "artifact_contents".("Id")
+Ref: "artifact_content_versions".("CreatedBy") > "Users".("Id")
+Ref: "artifact_content_versions".("ReviewedBy") > "Users".("Id")
+Ref: "artifact_contents".("ArtifactId") > "artifacts".("Id")
+Ref: "artifact_medias".("ArtifactId") > "artifacts".("Id")
+Ref: "artifact_topics".("ArtifactId") > "artifacts".("Id")
+Ref: "artifact_topics".("TopicId") > "topics".("Id")
+Ref: "artifacts".("GalleryId") > "galleries".("Id")
+Ref: "artifacts".("MuseumId") > "museums".("Id")
+Ref: "badges".("MuseumId") > "museums".("Id")
+Ref: "buildings".("MuseumId") > "museums".("Id")
+Ref: "commerce_products".("MuseumId") > "museums".("Id")
+Ref: "commerce_resources".("ArtifactId") > "artifacts".("Id")
+Ref: "commerce_resources".("MuseumId") > "museums".("Id")
+Ref: "complaints".("AssignedTo") > "Users".("Id")
+Ref: "complaints".("VisitorId") > "Users".("Id")
+Ref: "daily_quiz_entries".("ArtifactId") > "artifacts".("Id")
+Ref: "daily_quiz_entries".("QuizId") > "quizzes".("Id")
+Ref: "daily_quiz_entries".("RecognitionId") > "recognition_history".("Id")
+Ref: "daily_quiz_entries".("UserId") > "Users".("Id")
+Ref: "daily_quiz_entries".("VisitId") > "visits".("Id")
+Ref: "floors".("BuildingId") > "buildings".("Id")
+Ref: "galleries".("FloorId") > "floors".("Id")
+Ref: "indoor_maps".("FloorId") > "floors".("Id")
+Ref: "indoor_maps".("MuseumId") > "museums".("Id")
+Ref: "map_edges".("IndoorMapId") > "indoor_maps".("Id")
+Ref: "map_edges".("IndoorMapId", "FromNodeId") > "map_nodes".("IndoorMapId", "Id")
+Ref: "map_edges".("IndoorMapId", "ToNodeId") > "map_nodes".("IndoorMapId", "Id")
+Ref: "map_markers".("ArtifactId") > "artifacts".("Id")
+Ref: "map_markers".("GalleryId") > "galleries".("Id")
+Ref: "map_markers".("IndoorMapId") > "indoor_maps".("Id")
+Ref: "map_markers".("IndoorMapId", "NodeId") > "map_nodes".("IndoorMapId", "Id")
+Ref: "map_nodes".("IndoorMapId") > "indoor_maps".("Id")
+Ref: "museum_passes".("OrderId") > "purchase_orders".("Id")
+Ref: "museum_passes".("UserId") > "Users".("Id")
+Ref: "museum_presence".("MapId") > "indoor_maps".("Id")
+Ref: "museum_presence".("MuseumId") > "museums".("Id")
+Ref: "museum_presence".("UserId") > "Users".("Id")
+Ref: "museum_presence".("VisitId") > "visits".("Id")
+Ref: "museums".("CityCode") > "cities".("Code")
+Ref: "payment_attempts".("OrderId") > "purchase_orders".("Id")
+Ref: "payment_attempts".("ConfirmedBy") > "Users".("Id")
+Ref: "personalized_tours".("MuseumId") > "museums".("Id")
+Ref: "personalized_tours".("OwnerId") > "Users".("Id")
+Ref: "point_transactions".("UserId") > "Users".("Id")
+Ref: "purchase_invoices".("OrderId") > "purchase_orders".("Id")
+Ref: "purchase_orders".("ProductId") > "commerce_products".("Id")
+Ref: "purchase_orders".("MuseumId") > "museums".("Id")
+Ref: "purchase_orders".("BuyerId") > "Users".("Id")
+Ref: "question_options".("QuestionId") > "questions".("Id")
+Ref: "questions".("ArtifactId") > "artifacts".("Id")
+Ref: "questions".("CreatedBy") > "Users".("Id")
+Ref: "questions".("ReviewedBy") > "Users".("Id")
+Ref: "quiz_attempt_answers".("SelectedOptionId") > "question_options".("Id")
+Ref: "quiz_attempt_answers".("QuestionId") > "questions".("Id")
+Ref: "quiz_attempt_answers".("AttemptId") > "quiz_attempts".("Id")
+Ref: "quiz_attempts".("DailyEntryId") > "daily_quiz_entries".("Id")
+Ref: "quiz_attempts".("QuizId") > "quizzes".("Id")
+Ref: "quiz_attempts".("UserId") > "Users".("Id")
+Ref: "quiz_questions".("QuestionId") > "questions".("Id")
+Ref: "quiz_questions".("QuizId") > "quizzes".("Id")
+Ref: "quizzes".("ArtifactId") > "artifacts".("Id")
+Ref: "quizzes".("CreatedBy") > "Users".("Id")
+Ref: "recognition_history".("ArtifactId") > "artifacts".("Id")
+Ref: "recognition_history".("UserId") > "Users".("Id")
+Ref: "recognition_history".("VisitId") > "visits".("Id")
+Ref: "RoleClaims".("RoleId") > "Roles".("Id")
+Ref: "saved_routes".("MuseumId") > "museums".("Id")
+Ref: "saved_routes".("TourVersionId") > "tour_versions".("Id")
+Ref: "saved_routes".("TourId") > "tours".("Id")
+Ref: "saved_routes".("VisitorId") > "Users".("Id")
+Ref: "staff_assignments".("ArtifactId") > "artifacts".("Id")
+Ref: "staff_assignments".("GalleryId") > "galleries".("Id")
+Ref: "staff_assignments".("MuseumId") > "museums".("Id")
+Ref: "staff_assignments".("UserId") > "Users".("Id")
+Ref: "staff_responses".("RespondedBy") > "Users".("Id")
+Ref: "staff_responses".("FeedbackId") > "visit_feedbacks".("Id")
+Ref: "topics".("MuseumId") > "museums".("Id")
+Ref: "tour_items".("ArtifactId") > "artifacts".("Id")
+Ref: "tour_items".("TourId") > "tours".("Id")
+Ref: "tour_version_items".("ArtifactId") > "artifacts".("Id")
+Ref: "tour_version_items".("TourVersionId") > "tour_versions".("Id")
+Ref: "tour_versions".("TourId") > "tours".("Id")
+Ref: "tour_versions".("CreatedBy") > "Users".("Id")
+Ref: "tour_versions".("ReviewedBy") > "Users".("Id")
+Ref: "tour_versions".("SubmittedBy") > "Users".("Id")
+Ref: "tours".("MuseumId") > "museums".("Id")
+Ref: "tours".("CreatedBy") > "Users".("Id")
+Ref: "user_badges".("BadgeId") > "badges".("Id")
+Ref: "user_badges".("UserId") > "Users".("Id")
+Ref: "UserClaims".("UserId") > "Users".("Id")
+Ref: "UserLogins".("UserId") > "Users".("Id")
+Ref: "UserRoles".("RoleId") > "Roles".("Id")
+Ref: "UserRoles".("UserId") > "Users".("Id")
+Ref: "UserTokens".("UserId") > "Users".("Id")
+Ref: "visit_feedbacks".("VisitId") > "visits".("Id")
+Ref: "visit_items".("ArtifactId") > "artifacts".("Id")
+Ref: "visit_items".("TourItemId") > "tour_items".("Id")
+Ref: "visit_items".("TourVersionItemId") > "tour_version_items".("Id")
+Ref: "visit_items".("VisitId") > "visits".("Id")
+Ref: "visits".("MuseumId") > "museums".("Id")
+Ref: "visits".("PersonalizedTourId") > "personalized_tours".("Id")
+Ref: "visits".("TourVersionId") > "tour_versions".("Id")
+Ref: "visits".("TourId") > "tours".("Id")
+Ref: "visits".("VisitorId") > "Users".("Id")

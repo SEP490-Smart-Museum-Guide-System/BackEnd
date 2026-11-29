@@ -1,3 +1,4 @@
+using SMGS.Application.Interfaces;
 using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using Npgsql;
 using SMGS.Application.DTOs.Account;
 using SMGS.Application.DTOs.Artifact;
+using SMGS.Application.DTOs.Artifact.Request;
 using SMGS.Application.DTOs.ArtifactContent.Request;
 using SMGS.Application.DTOs.IndoorMap;
 using SMGS.Application.DTOs.Topic;
@@ -53,7 +55,6 @@ internal static class DatabaseChecks
                 ["JwtSettings:Issuer"] = "SmartMuseumGuide",
                 ["JwtSettings:Audience"] = "SmartMuseumGuide.Client",
                 ["Osrm:BaseUrl"] = "https://router.project-osrm.org/",
-                ["ArtifactAssets:StoragePath"] = tempAssetsDir
             }).Build();
 
             var services = new ServiceCollection();
@@ -63,6 +64,13 @@ internal static class DatabaseChecks
             services.AddInfrastructure(testConfig);
             await using var provider = services.BuildServiceProvider();
 
+            await DataSeeder.SeedDevelopmentAccountsAsync(provider);
+            await DataSeeder.SeedDevelopmentAccountsAsync(provider);
+            await using (var accountsOnly = Open())
+            {
+                Check(await accountsOnly.Users.CountAsync() == 5, "Startup must preserve the five default accounts without duplicates.");
+                Check(!await accountsOnly.Museums.AnyAsync() && !await accountsOnly.Artifacts.AnyAsync(), "Startup must not recreate demo museum data.");
+            }
             await DataSeeder.SeedDevelopmentDataAsync(provider);
 
             using var scope = provider.CreateScope();
@@ -71,7 +79,8 @@ internal static class DatabaseChecks
                 scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), db);
             var indoorService = new IndoorMapService(db);
             var topicService = new TopicService(db);
-            var assetStore = new ArtifactAssetStore(new FakeHostEnvironment(tempAssetsDir), testConfig);
+            using var storageProvider = new ServiceCollection().AddSingleton<IFileStorageService, TestFileStorage>().BuildServiceProvider();
+            var assetStore = new ArtifactAssetStore(testConfig, storageProvider);
             var assetService = new ArtifactAssetService(db, assetStore);
             var artifactService = new ArtifactService(
                 new ArtifactRepository(db),
@@ -82,6 +91,40 @@ internal static class DatabaseChecks
             var curatorUser = await db.Users.SingleAsync(u => u.Email == "curator@museum.vn");
             var museum = await db.Museums.FirstAsync();
             var seededArtifact = await db.Artifacts.FirstAsync(a => a.Code == "HV-001");
+
+            var codeMuseum = new Museum { Name = "Artifact code test" };
+            var topic = new Topic { Museum = codeMuseum, Name = "Chủ đề kiểm thử", IsActive = true };
+            db.Topics.Add(topic);
+            await db.SaveChangesAsync();
+
+            var first = await artifactService.CreateAsync(new CreateArtifactRequestDto
+            {
+                MuseumId = codeMuseum.Id, Name = "First", TopicIds = [topic.Id, topic.Id]
+            });
+            Check(first.StatusCode == 201 && first.Data?.Code == "HV001" &&
+                first.Data.Topics.Select(t => t.Id).SequenceEqual([topic.Id]), "Create must return the generated code and assigned topic.");
+
+            var invalidTopic = await artifactService.CreateAsync(new CreateArtifactRequestDto
+            {
+                MuseumId = museum.Id, Name = "Invalid topic", TopicIds = [topic.Id]
+            });
+            Check(invalidTopic.StatusCode == 400 && !await db.Artifacts.AnyAsync(a => a.Name == "Invalid topic"),
+                "A topic from another museum must prevent creation.");
+
+            await artifactService.DeleteAsync(first.Data!.Id);
+            async Task<string?> CreateConcurrentArtifact()
+            {
+                await using var concurrentDb = Open();
+                var service = new ArtifactService(new ArtifactRepository(concurrentDb),
+                    new ArtifactContentRepository(concurrentDb), new QrCodeService());
+                return (await service.CreateAsync(new CreateArtifactRequestDto
+                {
+                    MuseumId = codeMuseum.Id, Name = "Concurrent"
+                })).Data?.Code;
+            }
+            var codes = await Task.WhenAll(CreateConcurrentArtifact(), CreateConcurrentArtifact());
+            Check(codes.Order().SequenceEqual(["HV002", "HV003"]),
+                "Concurrent creates must get distinct codes and count inactive artifacts.");
 
             // =========================================================================
             // 1. TEST CD-01: Quản trị tài khoản và phân quyền
@@ -234,8 +277,9 @@ internal static class DatabaseChecks
             Check(mediaList.StatusCode == 200 && mediaList.Data!.Any(m => m.Id == mediaId), "CD-06B: List media failed.");
 
             var mediaFile = await assetService.GetMediaFileAsync(seededArtifact.Id, mediaId);
-            Check(mediaFile.StatusCode == 200 && File.Exists(mediaFile.Data.FilePath), "CD-06B: Read physical media file failed.");
+            Check(mediaFile.StatusCode == 200 && mediaFile.Data.Content.CanRead, "CD-06B: Read physical media file failed.");
 
+            await mediaFile.Data.Content.DisposeAsync();
             // 4b. Nhập thủ công Narration đa ngôn ngữ + Duyệt phiên bản
             var contentService = new ArtifactContentService(new ArtifactContentRepository(db), new ArtifactRepository(db));
             var manualFr = await contentService.SubmitAsync(seededArtifact.Id, new SubmitArtifactContentRequestDto
@@ -254,11 +298,26 @@ internal static class DatabaseChecks
                 Note = "Approved French narration"
             }, curatorUser.Id, true);
             Check(approveFr.StatusCode == 200 && approveFr.Data is { Status: ContentStatuses.Published, IsCurrent: true }, "CD-06A: Approve narration failed.");
+            // Regression: assignments must constrain both page rows and total count in SQL.
+            var contentRepository = new ArtifactContentRepository(db);
+            var scoped = await contentRepository.GetPagedAsync(null, null, null, 1, 1, staffId);
+            var expectedScoped = await db.ArtifactContentVersions.CountAsync(v => v.Content.ArtifactId == seededArtifact.Id);
+            Check(expectedScoped > 1 && scoped.TotalCount == expectedScoped && scoped.Items.Count == 1
+                && scoped.Items.All(v => v.Content.ArtifactId == seededArtifact.Id), "Scoped content paging/count leaked other artifact assignments.");
+            var stranger = await contentRepository.GetPagedAsync(null, null, null, 1, 10, Guid.NewGuid());
+            Check(stranger.TotalCount == 0 && stranger.Items.Count == 0, "Unassigned user received review records.");
+            var wrongMuseum = await contentRepository.GetPagedAsync(int.MaxValue, null, null, 1, 10, staffId);
+            Check(wrongMuseum.TotalCount == 0 && wrongMuseum.Items.Count == 0, "Museum filter bypassed assignment scope.");
+            await accountService.RevokeScopeAsync(assignArtifact.Data!.Id, staffId);
+            var revoked = await contentRepository.GetPagedAsync(null, null, null, 1, 10, staffId);
+            Check(revoked.TotalCount == 0, "Revoked content assignment remained usable.");
+            await accountService.AssignScopeAsync(staffId, new ScopeAssignmentRequestDto { MuseumId = museum.Id, ArtifactId = seededArtifact.Id });
+            Console.WriteLine("PASS database content scope: assignment filtering before count/pagination, no assignment, foreign filter, revocation.");
 
             // 4c. Upload & Thay thế Mô hình 3D + Cấu hình Viewer
-            var glbBytes = new byte[] { 0x67, 0x6C, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0 };
+            var glbBytes = Convert.FromBase64String("Z2xURgIAAAAwAAAAHAAAAEpTT057ImFzc2V0Ijp7InZlcnNpb24iOiIyLjAifX0g");
             var modelUpload = await assetService.UploadOrReplace3DModelAsync(
-                seededArtifact.Id, glbBytes, "ngoc-lu-v1.glb", new Update3DModelSettingsRequestDto
+                seededArtifact.Id, new MemoryStream(glbBytes), glbBytes.Length, "model/gltf-binary", "ngoc-lu-v1.glb", new Update3DModelSettingsRequestDto
                 {
                     Name = "Mô hình Trống đồng v1",
                     AutoRotate = true,
@@ -269,20 +328,20 @@ internal static class DatabaseChecks
 
             var gltfBytes = Encoding.UTF8.GetBytes("{\"asset\":{\"version\":\"2.0\"}}");
             var modelReplace = await assetService.UploadOrReplace3DModelAsync(
-                seededArtifact.Id, gltfBytes, "ngoc-lu-v2.gltf", new Update3DModelSettingsRequestDto
+                seededArtifact.Id, new MemoryStream(glbBytes), glbBytes.Length, "model/gltf-binary", "ngoc-lu-v2.glb", new Update3DModelSettingsRequestDto
                 {
                     Name = "Mô hình Trống đồng v2",
                     AutoRotate = false,
                     CameraOrbit = "45deg 60deg 100%",
                     Scale = 1.5m
                 }, staffId, false);
-            Check(modelReplace.StatusCode == 200 && modelReplace.Data is { FileFormat: "gltf", Name: "Mô hình Trống đồng v2", Scale: 1.5m }, "CD-07: Replace 3D model failed.");
+            Check(modelReplace.StatusCode == 200 && modelReplace.Data is { FileFormat: "glb", Name: "Mô hình Trống đồng v2", Scale: 1.5m }, "CD-07: Replace 3D model failed.");
 
             // 4d. Kết nối Viewer với dữ liệu thật & Quét QR
             var viewerData = await assetService.GetViewerDataAsync(seededArtifact.Id);
             Check(viewerData.StatusCode == 200
                 && viewerData.Data!.Topics.Count >= 2
-                && viewerData.Data.Model3D?.FileFormat == "gltf"
+                && viewerData.Data.Model3D?.FileFormat == "glb"
                 && viewerData.Data.Media.Count == 1
                 && viewerData.Data.Contents.Count == 3
                 && viewerData.Data.Contents.Any(c => c.LanguageCode == "fr" && c.NarrationText == "Bienvenue devant le tambour de bronze de Ngoc Lu."),

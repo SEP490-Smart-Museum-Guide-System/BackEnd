@@ -11,6 +11,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<Museum> Museums => Set<Museum>();
+    public DbSet<MuseumTranslation> MuseumTranslations => Set<MuseumTranslation>();
+    public DbSet<ArtifactTranslation> ArtifactTranslations => Set<ArtifactTranslation>();
     public DbSet<City> Cities => Set<City>();
     public DbSet<CommerceResource> CommerceResources => Set<CommerceResource>();
     public DbSet<CommerceProduct> CommerceProducts => Set<CommerceProduct>();
@@ -18,6 +20,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<PaymentAttempt> PaymentAttempts => Set<PaymentAttempt>();
     public DbSet<MuseumPass> MuseumPasses => Set<MuseumPass>();
     public DbSet<PurchaseInvoice> PurchaseInvoices => Set<PurchaseInvoice>();
+    public DbSet<WalletTransaction> WalletTransactions => Set<WalletTransaction>();
     public DbSet<ArtifactContent> ArtifactContents => Set<ArtifactContent>();
     public DbSet<ArtifactContentVersion> ArtifactContentVersions => Set<ArtifactContentVersion>();
     public DbSet<Artifact> Artifacts => Set<Artifact>();
@@ -27,23 +30,76 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Artifact3DModel> Artifact3DModels => Set<Artifact3DModel>();
     public DbSet<Gallery> Galleries => Set<Gallery>();
     public DbSet<Floor> Floors => Set<Floor>();
+    public DbSet<Tour> Tours => Set<Tour>();
+    public DbSet<TourVersion> TourVersions => Set<TourVersion>();
+    public DbSet<TourVersionItem> TourVersionItems => Set<TourVersionItem>();
+    public DbSet<SavedRoute> SavedRoutes => Set<SavedRoute>();
     public DbSet<Visit> Visits => Set<Visit>();
     public DbSet<VisitFeedback> VisitFeedbacks => Set<VisitFeedback>();
     public DbSet<StaffResponse> StaffResponses => Set<StaffResponse>();
     public DbSet<Complaint> Complaints => Set<Complaint>();
     public DbSet<Building> Buildings => Set<Building>();
     public DbSet<StaffAssignment> StaffAssignments => Set<StaffAssignment>();
+    public DbSet<PersonalizedTour> PersonalizedTours => Set<PersonalizedTour>();
     public DbSet<IndoorMap> IndoorMaps => Set<IndoorMap>();
     public DbSet<MapNode> MapNodes => Set<MapNode>();
     public DbSet<MapMarker> MapMarkers => Set<MapMarker>();
     public DbSet<MapEdge> MapEdges => Set<MapEdge>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<GuideChatMessage> GuideChatMessages => Set<GuideChatMessage>();
+
+    public async Task<T> WriteMuseumCategoriesAsync<T>(Func<Task<T>> write, CancellationToken token = default)
+    {
+        if (!Database.IsNpgsql()) return await write();
+
+        await using var transaction = Database.CurrentTransaction is null
+            ? await Database.BeginTransactionAsync(token)
+            : null;
+        // Serialize assignment validation with changes to category availability.
+        await Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(713650284);", token);
+        var result = await write();
+        if (transaction is not null) await transaction.CommitAsync(token);
+        return result;
+    }
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<MuseumCategory>(entity =>
+        {
+            entity.ToTable("museum_categories");
+            entity.Property(x => x.Code).HasMaxLength(80);
+            entity.Property(x => x.Name).HasMaxLength(120);
+            entity.Property(x => x.Description).HasMaxLength(1000);
+            entity.HasIndex(x => x.Code).IsUnique();
+        });
+        builder.Entity<MuseumCategoryAssignment>(entity =>
+        {
+            entity.ToTable("museum_category_assignments");
+            entity.HasKey(x => new { x.MuseumId, x.CategoryId });
+            entity.HasOne(x => x.Museum).WithMany(x => x.Categories).HasForeignKey(x => x.MuseumId);
+            entity.HasOne(x => x.Category).WithMany(x => x.Assignments).HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.Restrict);
+        });
+        builder.Entity<RewardSettings>().ToTable("RewardSettings").Property(x => x.Id).ValueGeneratedNever();
+        builder.Entity<VisitorHome>(entity =>
+        {
+            entity.ToTable("visitor_home");
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Revision).IsConcurrencyToken();
+        });
         IndoorMapConfiguration.Configure(builder);
         CommerceConfiguration.Configure(builder);
         VisitorExperienceConfiguration.Configure(builder);
+        builder.Entity<MuseumPresence>(e =>
+        {
+            e.ToTable("museum_presence");
+            e.HasIndex(x => new { x.UserId, x.RequestId }).IsUnique();
+            e.HasIndex(x => new { x.UserId, x.MuseumId, x.ObservedAt });
+            e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Museum>().WithMany().HasForeignKey(x => x.MuseumId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Visit>().WithMany().HasForeignKey(x => x.VisitId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<IndoorMap>().WithMany().HasForeignKey(x => x.MapId).OnDelete(DeleteBehavior.Restrict);
+        });
         builder.Entity<ApplicationUser>().ToTable("Users");
         builder.Entity<IdentityRole<Guid>>().ToTable("Roles");
         builder.Entity<IdentityRole<Guid>>().HasData(DataSeeder.CreateRoleSeeds());
@@ -54,6 +110,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<IdentityRoleClaim<Guid>>().ToTable("RoleClaims");
         builder.Entity<ApplicationUser>().Property(user => user.FullName).HasMaxLength(200);
         builder.Entity<ApplicationUser>().Property(user => user.IsActive).HasDefaultValue(true);
+        builder.Entity<ApplicationUser>().Property(user => user.PreferredLanguage).IsRequired().HasMaxLength(2).HasDefaultValue("vi");
         builder.Entity<ApplicationUser>().HasIndex(user => user.NormalizedEmail).IsUnique();
 
         // Museum
@@ -81,6 +138,19 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.Property(e => e.CoverImageUrl).HasMaxLength(1000);
             entity.Property(e => e.IsActive).HasDefaultValue(true);
             entity.Property(e => e.CreatedAt).HasColumnType("timestamptz");
+        });
+        builder.Entity<MuseumTranslation>(entity =>
+        {
+            entity.ToTable("museum_translations");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).UseIdentityAlwaysColumn();
+            entity.Property(e => e.LanguageCode).IsRequired().HasMaxLength(2);
+            entity.Property(e => e.Name).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Description).HasColumnType("text");
+            entity.Property(e => e.Address).HasMaxLength(500);
+            entity.Property(e => e.OpeningHours).HasMaxLength(500);
+            entity.HasIndex(e => new { e.MuseumId, e.LanguageCode }).IsUnique();
+            entity.HasOne(e => e.Museum).WithMany(m => m.Translations).HasForeignKey(e => e.MuseumId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // Floor
@@ -156,6 +226,16 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 .WithMany(g => g.Artifacts)
                 .HasForeignKey(e => e.GalleryId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+        builder.Entity<ArtifactTranslation>(entity =>
+        {
+            entity.ToTable("artifact_translations");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).UseIdentityAlwaysColumn();
+            entity.Property(e => e.LanguageCode).IsRequired().HasMaxLength(2);
+            entity.Property(e => e.Name).IsRequired().HasMaxLength(300);
+            entity.HasIndex(e => new { e.ArtifactId, e.LanguageCode }).IsUnique();
+            entity.HasOne(e => e.Artifact).WithMany(a => a.Translations).HasForeignKey(e => e.ArtifactId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // Topic (CD-03)
@@ -299,6 +379,45 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.HasIndex(e => e.Status);
             entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.VisitorId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.AssignedTo).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Notification
+        builder.Entity<Notification>(entity =>
+        {
+            entity.ToTable("notifications");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).UseIdentityAlwaysColumn();
+            entity.Property(e => e.Type).IsRequired().HasMaxLength(50);
+            entity.Property(e => e.Title).IsRequired().HasMaxLength(300);
+            entity.Property(e => e.Body).IsRequired().HasMaxLength(1000);
+            entity.Property(e => e.ReferenceType).HasMaxLength(50);
+            entity.Property(e => e.ReferenceId).HasMaxLength(100);
+            entity.Property(e => e.ActionUrl).HasMaxLength(500);
+            entity.Property(e => e.IsRead).HasDefaultValue(false);
+            entity.Property(e => e.ReadAt).HasColumnType("timestamptz");
+            entity.Property(e => e.CreatedAt).HasColumnType("timestamptz");
+            entity.HasIndex(e => new { e.RecipientId, e.IsRead, e.CreatedAt });
+            entity.HasIndex(e => new { e.RecipientId, e.CreatedAt });
+            entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.RecipientId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<Museum>().WithMany().HasForeignKey(e => e.MuseumId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // GuideChatMessage
+        builder.Entity<GuideChatMessage>(entity =>
+        {
+            entity.ToTable("guide_chat_messages");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).UseIdentityAlwaysColumn();
+            entity.Property(e => e.Question).IsRequired().HasMaxLength(1000);
+            entity.Property(e => e.Answer).IsRequired().HasMaxLength(4000);
+            entity.Property(e => e.ContentTitle).HasMaxLength(300);
+            entity.Property(e => e.LanguageCode).IsRequired().HasMaxLength(10).HasDefaultValue("vi");
+            entity.Property(e => e.CreatedAt).HasColumnType("timestamptz");
+            entity.HasIndex(e => new { e.UserId, e.ArtifactId, e.CreatedAt });
+            entity.HasIndex(e => new { e.MuseumId, e.Supported, e.CreatedAt });
+            entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<Artifact>().WithMany().HasForeignKey(e => e.ArtifactId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<Museum>().WithMany().HasForeignKey(e => e.MuseumId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

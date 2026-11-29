@@ -8,6 +8,23 @@ public static class CommerceConfiguration
 {
     public static void Configure(ModelBuilder b)
     {
+        b.Entity<AdmissionTicket>(e =>
+        {
+            e.ToTable("admission_tickets");
+            e.HasKey(x => x.OrderId);
+            e.Property(x => x.Code).HasMaxLength(64);
+            e.HasIndex(x => x.Code).IsUnique();
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.RefundedAmount).HasPrecision(18, 2);
+            e.HasOne<PurchaseOrder>().WithOne().HasForeignKey<AdmissionTicket>(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<AdmissionCheckIn>(e =>
+        {
+            e.ToTable("admission_check_ins");
+            e.HasKey(x => new { x.OrderId, x.OperationId });
+            e.HasOne<AdmissionTicket>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.StaffId).OnDelete(DeleteBehavior.Restrict);
+        });
         b.Entity<CommerceResource>(e =>
         {
             e.ToTable("commerce_resources");
@@ -34,12 +51,25 @@ public static class CommerceConfiguration
             e.Property(x => x.Amount).HasPrecision(18, 2);
             e.Property(x => x.Currency).HasMaxLength(3);
             e.Property(x => x.GroupKeyHash).HasMaxLength(64);
+            e.Property(x => x.RefundedAmount).HasPrecision(18, 2);
             e.HasIndex(x => x.GroupKeyHash).IsUnique();
             e.HasIndex(x => new { x.BuyerId, x.CreatedAt });
             e.HasIndex(x => new { x.MuseumId, x.PaidAt });
             e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.BuyerId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<Museum>().WithMany().HasForeignKey(x => x.MuseumId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<CommerceProduct>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<WalletTransaction>(e =>
+        {
+            e.ToTable("wallet_transactions");
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.Currency).HasMaxLength(3);
+            e.Property(x => x.Type).HasMaxLength(20);
+            e.Property(x => x.Description).HasMaxLength(500);
+            e.HasIndex(x => new { x.UserId, x.CreatedAt });
+            e.HasIndex(x => x.OrderId).HasFilter("\"OrderId\" IS NOT NULL");
+            e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<PurchaseOrder>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
         });
         b.Entity<PaymentAttempt>(e =>
         {

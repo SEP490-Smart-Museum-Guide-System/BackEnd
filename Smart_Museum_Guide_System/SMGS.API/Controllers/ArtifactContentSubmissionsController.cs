@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SMGS.Application.DTOs.ArtifactContent.Request;
@@ -9,7 +10,7 @@ namespace SMGS.API.Controllers;
 [ApiController]
 [Route("api/artifacts/{artifactId:int}/contents")]
 [Produces("application/json")]
-public class ArtifactContentSubmissionsController(IArtifactContentService service) : ControllerBase
+public class ArtifactContentSubmissionsController(IArtifactContentService service, IAccountAdminService accounts) : ControllerBase
 {
     /// <summary>Nhận kết quả AI hoặc nội dung nhập và tạo phiên bản mới chờ Curator duyệt.</summary>
     [Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
@@ -17,6 +18,7 @@ public class ArtifactContentSubmissionsController(IArtifactContentService servic
     public async Task<IActionResult> Submit(int artifactId, [FromBody] SubmitArtifactContentRequestDto dto)
     {
         if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+        if (!await accounts.CanManageArtifactAsync(userId, User.IsInRole(RoleNames.Admin), artifactId)) return Forbid();
         var response = await service.SubmitAsync(artifactId, dto, userId);
         return StatusCode(response.StatusCode, response);
     }
@@ -27,6 +29,7 @@ public class ArtifactContentSubmissionsController(IArtifactContentService servic
     public async Task<IActionResult> SubmitManual(int artifactId, [FromBody] SubmitArtifactContentRequestDto dto)
     {
         if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+        if (!await accounts.CanManageArtifactAsync(userId, User.IsInRole(RoleNames.Admin), artifactId)) return Forbid();
         dto.IsAiGenerated = false;
         var response = await service.SubmitAsync(artifactId, dto, userId);
         return StatusCode(response.StatusCode, response);
@@ -35,9 +38,9 @@ public class ArtifactContentSubmissionsController(IArtifactContentService servic
     /// <summary>Chỉ trả về phiên bản đang xuất bản của ngôn ngữ được chọn.</summary>
     [AllowAnonymous]
     [HttpGet("published")]
-    public async Task<IActionResult> GetPublished(int artifactId, [FromQuery] string languageCode = "vi")
+    public async Task<IActionResult> GetPublished(int artifactId, [FromQuery] string? languageCode = null)
     {
-        var response = await service.GetPublishedAsync(artifactId, languageCode,
+        var response = await service.GetPublishedAsync(artifactId, languageCode ?? CultureInfo.CurrentUICulture.TwoLetterISOLanguageName,
             Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null);
         return StatusCode(response.StatusCode, response);
     }
@@ -57,6 +60,8 @@ public class ArtifactContentSubmissionsController(IArtifactContentService servic
     [HttpGet("versions")]
     public async Task<IActionResult> GetVersionHistory(int artifactId, [FromQuery] string? languageCode = null)
     {
+        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
+        if (!await accounts.CanManageArtifactAsync(userId, User.IsInRole(RoleNames.Admin), artifactId)) return Forbid();
         var response = await service.GetVersionHistoryAsync(artifactId, languageCode);
         return StatusCode(response.StatusCode, response);
     }

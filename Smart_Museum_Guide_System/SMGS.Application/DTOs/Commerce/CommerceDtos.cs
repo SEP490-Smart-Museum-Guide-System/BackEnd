@@ -6,7 +6,7 @@ namespace SMGS.Application.DTOs.Commerce;
 public class ResourceRequest
 {
     [Required, StringLength(200, MinimumLength = 1)] public string Name { get; set; } = "";
-    [RegularExpression("^(admission|digital)$")] public string Kind { get; set; } = "digital";
+    [RegularExpression("^digital$")] public string Kind { get; set; } = "digital";
     [RegularExpression("^(free|premium)$")] public string AccessLevel { get; set; } = "free";
     public int? ArtifactId { get; set; }
     [StringLength(200)] public string? ScopeReference { get; set; }
@@ -15,12 +15,11 @@ public class ResourceRequest
 public class ProductRequest
 {
     [Required, StringLength(200, MinimumLength = 1)] public string Name { get; set; } = "";
-    [RegularExpression("^(admission|digital|combo)$")] public string Kind { get; set; } = "digital";
+    [RegularExpression("^digital$")] public string Kind { get; set; } = "digital";
     [Range(typeof(decimal), "0.01", "999999999999")] public decimal Price { get; set; }
     [Required, RegularExpression("^[A-Z]{3}$")] public string Currency { get; set; } = "VND";
     [Range(1, 1000)] public int Seats { get; set; } = 1;
     [Range(1, 87600)] public int? ValidityHours { get; set; }
-    [RegularExpression("^payment$")] public string? ValidityStartsAt { get; set; }
     [Required, MinLength(1), MaxLength(200)] public int[] ResourceIds { get; set; } = [];
     public bool IsActive { get; set; }
 }
@@ -28,6 +27,7 @@ public class ProductRequest
 public class OrderRequest
 {
     [Range(1, int.MaxValue)] public int ProductId { get; set; }
+    public DateOnly VisitDate { get; set; }
     [Required, StringLength(200, MinimumLength = 1)] public string BuyerName { get; set; } = "";
     // Business-defined invoice fields, preserved as a snapshot without claiming a legal e-invoice schema.
     public Dictionary<string, string> BuyerDetails { get; set; } = [];
@@ -46,18 +46,24 @@ public class RedeemKeyRequest
 }
 
 public record ProductResponse(int Id, int MuseumId, string Name, string Kind, decimal Price,
-    string Currency, int Seats, int? ValidityHours, string? ValidityStartsAt, int[] ResourceIds, bool IsActive);
+    string Currency, int Seats, int? ValidityHours, int[] ResourceIds, bool IsActive);
 public record OrderResponse(Guid Id, int MuseumId, string ProductName, string ProductKind, decimal Amount,
-    string Currency, int Seats, int ValidityHours, string ValidityStartsAt, int[] ResourceIds, string BuyerName,
+    string Currency, int Seats, int ValidityHours, DateOnly VisitDate, int[] ResourceIds, string BuyerName,
     Dictionary<string, string> BuyerDetails, string Status, DateTime CreatedAt, DateTime? PaidAt, DateTime? ExpiresAt);
 public record GroupKeyResponse(string Key, int RemainingClaims);
 public record RevenueResponse(string Currency, int PaidOrders, decimal Revenue, int FailedAttempts);
+public record PopularArtifactResponse(int ArtifactId, string ArtifactName, int VisitCount);
+public record VisitReportResponse(int TotalVisits, int UniqueVisitors, int GuidedVisits, int CompletedVisits,
+    int ArtifactViews, IReadOnlyList<PopularArtifactResponse> PopularArtifacts);
 public record AccessResponse(bool Allowed, string AccessLevel);
 public record PassResponse(Guid Id, Guid OrderId, int MuseumId, string ProductName, int[] ResourceIds,
-    DateTime ClaimedAt, DateTime? ExpiresAt, DateTime? RevokedAt, bool IsValid);
+    DateTime ClaimedAt, DateTime? ExpiresAt, bool IsValid);
 public record ManagedOrderResponse(OrderResponse Order, IReadOnlyList<PaymentAttemptResponse> Transactions,
     PurchaseInvoice? Invoice);
 public record PaymentAttemptResponse(Guid Id, string Status, string? Reference, string? FailureReason, DateTime CreatedAt, DateTime? CompletedAt);
+public record WalletBalance(string Currency, decimal Balance);
+public record WalletResponse(IReadOnlyList<WalletBalance> Balances, IReadOnlyList<WalletTransaction> Transactions);
+public record CancellationResponse(Guid OrderId, string Status, decimal RefundAmount, decimal WalletBalance, string Message);
 
 public class CommerceException(string message, int statusCode = 400) : Exception(message)
 {

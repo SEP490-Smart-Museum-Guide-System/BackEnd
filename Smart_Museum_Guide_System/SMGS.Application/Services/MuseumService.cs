@@ -11,14 +11,15 @@ namespace SMGS.Application.Services;
 public class MuseumService(IMuseumRepository museumRepo) : IMuseumService
 {
     public async Task<ResponseDto<PaginatedResponseDto<MuseumResponseDto>>> DiscoverAsync(
-        DiscoverMuseumsRequestDto request, bool canViewInactive, CancellationToken cancellationToken = default)
+        DiscoverMuseumsRequestDto request, bool canViewInactive, CancellationToken cancellationToken = default, string languageCode = "vi")
     {
         if (!CityCatalog.IsValid(request.CityCode)
             || request.Latitude.HasValue != request.Longitude.HasValue
             || (request.Latitude.HasValue && (!double.IsFinite(request.Latitude.Value) || Math.Abs(request.Latitude.Value) > 90))
             || (request.Longitude.HasValue && (!double.IsFinite(request.Longitude.Value) || Math.Abs(request.Longitude.Value) > 180))
-            || request.SortBy is not (null or "newest" or "distance")
+            || request.SortBy is not (null or "newest" or "distance" or "name" or "default")
             || (request.SortBy == "distance" && !request.Latitude.HasValue)
+            || request.CategoryId <= 0
             || request.Page < 1 || request.Page > 1000000 || request.PageSize < 1 || request.PageSize > 50)
             return ResponseDto<PaginatedResponseDto<MuseumResponseDto>>.Fail("Bộ lọc hoặc tọa độ không hợp lệ.");
 
@@ -27,17 +28,18 @@ public class MuseumService(IMuseumRepository museumRepo) : IMuseumService
             Keyword = request.Keyword ?? request.Search, CityCode = request.CityCode,
             IsActive = canViewInactive ? request.IsActive : true,
             Latitude = request.Latitude, Longitude = request.Longitude, SortBy = request.SortBy,
+            CategoryId = request.CategoryId, LanguageCode = languageCode,
             Page = request.Page, PageSize = request.PageSize
         }, cancellationToken);
         return ResponseDto<PaginatedResponseDto<MuseumResponseDto>>.Success(new()
         {
-            Items = items.Select(item => { var dto = MapToDto(item.Museum); dto.DistanceKm = item.DistanceKm; return dto; }).ToList(),
+            Items = items.Select(item => { var dto = MapToDto(item.Museum, languageCode); dto.DistanceKm = item.DistanceKm; return dto; }).ToList(),
             Page = request.Page, PageSize = request.PageSize, TotalCount = total
         });
     }
 
     public async Task<ResponseDto<PaginatedResponseDto<MuseumResponseDto>>> GetAllAsync(
-        string? keyword, bool? isActive, int page, int pageSize)
+        string? keyword, bool? isActive, int page, int pageSize, string languageCode = "vi")
     {
         if (page < 1) page = 1;
         if (pageSize < 1) pageSize = 10;
@@ -47,7 +49,7 @@ public class MuseumService(IMuseumRepository museumRepo) : IMuseumService
 
         var result = new PaginatedResponseDto<MuseumResponseDto>
         {
-            Items = items.Select(MapToDto).ToList(),
+            Items = items.Select(item => MapToDto(item, languageCode)).ToList(),
             Page = page,
             PageSize = pageSize,
             TotalCount = totalCount
@@ -56,16 +58,19 @@ public class MuseumService(IMuseumRepository museumRepo) : IMuseumService
         return ResponseDto<PaginatedResponseDto<MuseumResponseDto>>.Success(result);
     }
 
-    public async Task<ResponseDto<MuseumResponseDto>> GetByIdAsync(int id)
+    public async Task<ResponseDto<MuseumResponseDto>> GetByIdAsync(int id, string languageCode = "vi")
     {
         var museum = await museumRepo.GetByIdAsync(id);
         if (museum is null)
             return ResponseDto<MuseumResponseDto>.Fail("Không tìm thấy bảo tàng.", 404);
 
-        return ResponseDto<MuseumResponseDto>.Success(MapToDto(museum));
+        return ResponseDto<MuseumResponseDto>.Success(MapToDto(museum, languageCode));
     }
 
-    public async Task<ResponseDto<MuseumResponseDto>> CreateAsync(CreateMuseumRequestDto dto)
+    public Task<ResponseDto<MuseumResponseDto>> CreateAsync(CreateMuseumRequestDto dto) =>
+        museumRepo.WriteCategoriesAsync(() => CreateWithCategories(dto));
+
+    private async Task<ResponseDto<MuseumResponseDto>> CreateWithCategories(CreateMuseumRequestDto dto)
     {
         if (!CityCatalog.IsValid(dto.CityCode) || dto.Latitude.HasValue != dto.Longitude.HasValue)
             return ResponseDto<MuseumResponseDto>.Fail("Mã tỉnh/thành hoặc cặp tọa độ không hợp lệ.");
@@ -73,6 +78,8 @@ public class MuseumService(IMuseumRepository museumRepo) : IMuseumService
 
         if (await museumRepo.ExistsByNameAsync(name))
             return ResponseDto<MuseumResponseDto>.Fail("Tên bảo tàng đã tồn tại.", 400);
+
+        if (!await ValidCategories(dto.CategoryIds)) return InvalidCategories();
 
         var museum = new Museum
         {
@@ -84,15 +91,20 @@ public class MuseumService(IMuseumRepository museumRepo) : IMuseumService
             Longitude = dto.Longitude,
             OpeningHours = dto.OpeningHours?.Trim(),
             CoverImageUrl = dto.CoverImageUrl?.Trim(),
+            Categories = dto.CategoryIds!.Select(id => new MuseumCategoryAssignment { CategoryId = id }).ToList(),
             IsActive = true,
             CreatedAt = DateTime.UtcNow
         };
 
         var created = await museumRepo.CreateAsync(museum);
+        created = await museumRepo.GetByIdAsync(created.Id) ?? created;
         return ResponseDto<MuseumResponseDto>.Success(MapToDto(created), "Tạo bảo tàng thành công.", 201);
     }
 
-    public async Task<ResponseDto<MuseumResponseDto>> UpdateAsync(int id, UpdateMuseumRequestDto dto)
+    public Task<ResponseDto<MuseumResponseDto>> UpdateAsync(int id, UpdateMuseumRequestDto dto) =>
+        dto.CategoryIds is null ? UpdateMuseum(id, dto) : museumRepo.WriteCategoriesAsync(() => UpdateMuseum(id, dto));
+
+    private async Task<ResponseDto<MuseumResponseDto>> UpdateMuseum(int id, UpdateMuseumRequestDto dto)
     {
         if (!CityCatalog.IsValid(dto.CityCode) || dto.Latitude.HasValue != dto.Longitude.HasValue)
             return ResponseDto<MuseumResponseDto>.Fail("Mã tỉnh/thành hoặc cặp tọa độ không hợp lệ.");
@@ -105,6 +117,15 @@ public class MuseumService(IMuseumRepository museumRepo) : IMuseumService
         if (await museumRepo.ExistsByNameAsync(name, excludeId: id))
             return ResponseDto<MuseumResponseDto>.Fail("Tên bảo tàng đã tồn tại.", 400);
 
+        if (dto.CategoryIds is { } ids)
+        {
+            if (!await ValidCategories(ids)) return InvalidCategories();
+            foreach (var assignment in museum.Categories.Where(x => !ids.Contains(x.CategoryId)).ToList())
+                museum.Categories.Remove(assignment);
+            foreach (var categoryId in ids.Except(museum.Categories.Select(x => x.CategoryId)))
+                museum.Categories.Add(new MuseumCategoryAssignment { CategoryId = categoryId, MuseumId = museum.Id });
+        }
+
         museum.Name = name;
         museum.Description = dto.Description?.Trim();
         museum.Address = dto.Address?.Trim();
@@ -115,6 +136,7 @@ public class MuseumService(IMuseumRepository museumRepo) : IMuseumService
         museum.CoverImageUrl = dto.CoverImageUrl?.Trim();
 
         await museumRepo.UpdateAsync(museum);
+        museum = await museumRepo.GetByIdAsync(id) ?? museum;
         return ResponseDto<MuseumResponseDto>.Success(MapToDto(museum), "Cập nhật bảo tàng thành công.");
     }
 
@@ -129,18 +151,34 @@ public class MuseumService(IMuseumRepository museumRepo) : IMuseumService
         return ResponseDto<object>.Success(null!, "Đã vô hiệu hóa bảo tàng thành công.");
     }
 
-    private static MuseumResponseDto MapToDto(Museum museum) => new()
+    private async Task<bool> ValidCategories(int[]? ids) =>
+        ids is { Length: > 0 } && ids.Distinct().Count() == ids.Length &&
+        await museumRepo.CategoriesAreActiveAsync(ids);
+
+    private static ResponseDto<MuseumResponseDto> InvalidCategories() =>
+        ResponseDto<MuseumResponseDto>.Fail("Chọn ít nhất một danh mục đang hoạt động và không chọn trùng.");
+
+    private static MuseumResponseDto MapToDto(Museum museum, string languageCode = "vi")
     {
-        Id = museum.Id,
-        Name = museum.Name,
-        Description = museum.Description,
-        Address = museum.Address,
-        CityCode = museum.CityCode,
-        Latitude = museum.Latitude,
-        Longitude = museum.Longitude,
-        OpeningHours = museum.OpeningHours,
-        CoverImageUrl = museum.CoverImageUrl,
-        IsActive = museum.IsActive,
-        CreatedAt = museum.CreatedAt
-    };
+        var lang = languageCode.Equals("en", StringComparison.OrdinalIgnoreCase) ? "en" : "vi";
+        var translation = lang == "en" ? museum.Translations.FirstOrDefault(t => t.LanguageCode == "en") : null;
+        return new MuseumResponseDto
+        {
+            Id = museum.Id,
+            Categories = museum.Categories.Where(x => x.Category?.IsActive == true)
+                .OrderBy(x => x.Category.DisplayOrder).ThenBy(x => x.CategoryId)
+                .Select(x => new MuseumCategorySummary(x.CategoryId, x.Category.Code, x.Category.Name)).ToList(),
+            LanguageCode = translation is null ? "vi" : "en",
+            Name = translation?.Name ?? museum.Name,
+            Description = translation?.Description ?? museum.Description,
+            Address = translation?.Address ?? museum.Address,
+            CityCode = museum.CityCode,
+            Latitude = museum.Latitude,
+            Longitude = museum.Longitude,
+            OpeningHours = translation?.OpeningHours ?? museum.OpeningHours,
+            CoverImageUrl = museum.CoverImageUrl,
+            IsActive = museum.IsActive,
+            CreatedAt = museum.CreatedAt
+        };
+    }
 }

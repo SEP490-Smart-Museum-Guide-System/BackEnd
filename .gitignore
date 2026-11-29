@@ -420,3 +420,5 @@ FodyWeavers.xsd
 # Local tooling, diagnostic logs and temporary APKs
 /.local-tools/
 **/App_Data/indoor-maps/
+**/App_Data/museum-images/
+/Smart_Museum_Guide_System/SMGS.API/vietmap.local.json

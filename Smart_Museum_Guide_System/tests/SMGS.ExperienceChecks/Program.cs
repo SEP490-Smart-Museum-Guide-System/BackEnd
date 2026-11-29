@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using SMGS.API.Controllers;
@@ -17,6 +18,18 @@ using SMGS.Infrastructure.Identity;
 using SMGS.Infrastructure.Services;
 
 static void Check(bool ok, string message) { if (!ok) throw new Exception("FAIL: " + message); }
+if (args.Contains("--swagger")) {
+    var builder = Microsoft.AspNetCore.Builder.WebApplication.CreateBuilder();
+    builder.Services.AddControllers()
+        .AddApplicationPart(typeof(ArtifactScanController).Assembly);
+    builder.Services.AddSwaggerGen();
+    await using var app = builder.Build();
+    var swagger = app.Services.GetRequiredService<Swashbuckle.AspNetCore.Swagger.ISwaggerProvider>().GetSwagger("v1");
+    var upload = swagger.Paths["/api/artifacts/{artifactId}/scans"].Operations[Microsoft.OpenApi.Models.OperationType.Post];
+    Check(upload.RequestBody.Content.ContainsKey("multipart/form-data"), "Scan upload remains multipart");
+    Console.WriteLine("Swagger generation passed for all API controllers.");
+    return;
+}
 static async Task Reject(Func<Task> action, int status) {
     try { await action(); throw new Exception("Expected status " + status); }
     catch (ExperienceException e) { Check(e.StatusCode == status, e.Message + " (status)"); }
@@ -45,14 +58,25 @@ var clock = new TestClock(new DateTimeOffset(2026, 11, 1, 5, 0, 0, TimeSpan.Zero
 var options = Options.Create(new ExperienceOptions { ScanPoints = 3, CorrectAnswerPoints = 5 });
 GamificationService Rewards(ApplicationDbContext db) => new(db, clock, options);
 QuizAttemptService Attempts(ApplicationDbContext db) => new(db, Rewards(db), new CommerceService(db), clock, options);
-RecognitionService Recognition(ApplicationDbContext db) => new(db, new VisitProgressService(db, clock), new DailyQuizService(db, clock, options), Rewards(db), clock);
+RecognitionService Recognition(ApplicationDbContext db) => new(db, new VisitProgressService(db, clock, Rewards(db)), new DailyQuizService(db, clock, options), Rewards(db), clock);
 async Task<T> Run<T>(Func<ApplicationDbContext, Task<T>> action) { await using var db = Open(); return await action(db); }
 await using var setup = Open();
 var createSchema = $"CREATE SCHEMA \"{schema}\"";
 var dropSchema = $"DROP SCHEMA \"{schema}\" CASCADE";
 await setup.Database.ExecuteSqlRawAsync(createSchema);
 try {
+    if (args.Contains("--museum-discovery")) {
+        await setup.Database.MigrateAsync();
+        await MuseumDiscoveryChecks.Run(setup, Open, Recognition);
+        return;
+    }
+    if (args.Contains("--collection")) {
+        await CollectionChecks.Run(setup, Recognition);
+        return;
+    }
     var migrator = setup.GetService<IMigrator>();
+    // Older migration histories support the legacy upgrade regression; squashed histories start at the current schema.
+    if (setup.Database.GetMigrations().Contains("20261028090549_ConfirmProductValidityPolicy")) {
     await migrator.MigrateAsync("20261028090549_ConfirmProductValidityPolicy");
     var legacyUser = new ApplicationUser { Id = Guid.NewGuid(), UserName = "legacy", NormalizedEmail = "LEGACY@TEST" };
     var legacyMuseum = new Museum { Name = "Legacy museum" };
@@ -65,6 +89,38 @@ try {
     // Only this isolated test fixture is reconciled; application data is never modified by the test.
     legacyVisit.TourId = null; await setup.SaveChangesAsync(); await migrator.MigrateAsync();
     Check(await setup.Visits.AnyAsync(v => v.Id == legacyVisit.Id), "Upgrade preserves visits");
+    } else {
+        await migrator.MigrateAsync();
+    }
+    await using (var creationDb = Open()) {
+        var repo = new SMGS.Infrastructure.Repositories.MuseumRepository(creationDb);
+        var standalone = await repo.CreateAsync(new Museum { Name = "Standalone creation" });
+        Check(await setup.Museums.AnyAsync(m => m.Id == standalone.Id), "Standalone museum creation commits");
+        var layouts = new IndoorMapService(creationDb);
+        await layouts.SetLayout(standalone.Id, "single", Guid.Empty, true);
+        Check((await layouts.Structure(standalone.Id, Guid.Empty, true)).Layout == "single", "Default structure allows initial single layout selection");
+        await layouts.SetLayout(standalone.Id, "single", Guid.Empty, true);
+        try {
+            await layouts.SetLayout(standalone.Id, "floors", Guid.Empty, true);
+            throw new Exception("Existing configured structure must prevent layout changes");
+        } catch (IndoorMapException e) when (e.StatusCode == 409) { }
+        var multi = await repo.CreateAsync(new Museum { Name = "Initial floors layout" });
+        var initialFloor = (await layouts.Structure(multi.Id, Guid.Empty, true)).Floors.Single();
+        var floorMapId = await layouts.Create(multi.Id, new(initialFloor.Id, "Ground floor"), Guid.Empty, true);
+        Check(await setup.IndoorMaps.AnyAsync(m => m.Id == floorMapId && m.FloorId == initialFloor.Id), "Create floor map without prior layout selection");
+        var structure = await layouts.Structure(multi.Id, Guid.Empty, true);
+        Check(structure.Layout == "floors" && structure.Floors.Count == 1, "Initial floors selection preserves default floor");
+        await using var outer = await creationDb.Database.BeginTransactionAsync();
+        var nested = await repo.CreateAsync(new Museum { Name = "Multipart transaction" });
+        var building = await creationDb.Buildings.SingleAsync(b => b.MuseumId == nested.Id);
+        var floor = await creationDb.Floors.SingleAsync(f => f.BuildingId == building.Id);
+        Check(creationDb.Database.CurrentTransaction == outer, "Repository preserves caller transaction");
+        Check(!await setup.Museums.AnyAsync(m => m.Id == nested.Id), "Repository does not commit caller transaction");
+        await outer.RollbackAsync();
+        Check(!await setup.Museums.AnyAsync(m => m.Id == nested.Id)
+            && !await setup.Buildings.AnyAsync(b => b.Id == building.Id)
+            && !await setup.Floors.AnyAsync(f => f.Id == floor.Id), "Caller rollback removes museum and default structure");
+    }
     var visitor = Guid.NewGuid(); var other = Guid.NewGuid(); var staff = Guid.NewGuid(); var curator = Guid.NewGuid();
     setup.Users.AddRange(new[] { visitor, other, staff, curator }.Select(id => new ApplicationUser { Id = id, UserName = id.ToString(), NormalizedEmail = id + "@TEST" }));
     var museum = new Museum { Name = "Experience test" }; var foreign = new Museum { Name = "Other museum" };
@@ -78,14 +134,17 @@ try {
     await Reject(async () => await Run(db => new TourService(db).CreateAsync(museum.Id, tourRequest, other, false)), 403);
     await Reject(async () => await Run(db => new TourService(db).CreateAsync(museum.Id, tourRequest with { ArtifactIds = [a.Id, c.Id] }, staff, false)), 400);
     var tour = await Run(db => new TourService(db).CreateAsync(museum.Id, tourRequest, staff, false));
-    await Reject(async () => await Run(db => new VisitProgressService(db, clock).StartVisitAsync(visitor, new() { MuseumId = museum.Id, TourId = tour.Id })), 400);
-    await Run(db => new TourService(db).PublishAsync(tour.Id, tour.Revision, staff, false));
-    var visit = await Run(db => new VisitProgressService(db, clock).StartVisitAsync(visitor, new() { MuseumId = museum.Id, TourId = tour.Id }));
-    await Reject(async () => await Run(db => new VisitProgressService(db, clock).CompleteTourAsync(visitor, visit.Id)), 409);
-    await Reject(async () => await Run(db => new VisitProgressService(db, clock).GetProgressAsync(other, visit.Id)), 404);
+    await Reject(async () => await Run(db => new VisitProgressService(db, clock, Rewards(db)).StartVisitAsync(visitor, new() { MuseumId = museum.Id, TourId = tour.Id })), 400);
+    await Reject(async () => await Run(db => new TourService(db).PublishAsync(tour.Id, tour.Revision, staff, false)), 409);
+    var tourDraft = (await Run(db => new TourService(db).ListVersionsAsync(tour.Id, staff, false))).Single();
+    await Run(db => new TourService(db).SubmitVersionAsync(tourDraft.Id, staff, false));
+    await Run(db => new TourService(db).ApproveVersionAsync(tourDraft.Id, new(null, null), curator, false));
+    var visit = await Run(db => new VisitProgressService(db, clock, Rewards(db)).StartVisitAsync(visitor, new() { MuseumId = museum.Id, TourId = tour.Id }));
+    await Reject(async () => await Run(db => new VisitProgressService(db, clock, Rewards(db)).CompleteTourAsync(visitor, visit.Id)), 409);
+    await Reject(async () => await Run(db => new VisitProgressService(db, clock, Rewards(db)).GetProgressAsync(other, visit.Id)), 404);
     await Reject(async () => await Run(db => new TourService(db).UpdateStopsAsync(tour.Id, new(2, tourRequest), staff, false)), 409);
-    var free = await Run(db => new VisitProgressService(db, clock).StartVisitAsync(other, new() { MuseumId = museum.Id }));
-    Check((await Run(db => new VisitProgressService(db, clock).CompleteTourAsync(other, free.Id))).Status == VisitStatus.Completed, "Free visit completes with zero scans");
+    var free = await Run(db => new VisitProgressService(db, clock, Rewards(db)).StartVisitAsync(other, new() { MuseumId = museum.Id }));
+    Check((await Run(db => new VisitProgressService(db, clock, Rewards(db)).CompleteTourAsync(other, free.Id))).Status == VisitStatus.Completed, "Free visit completes with zero scans");
     var qids = new List<int>();
     for (var i = 0; i < 4; i++) {
         var q = await Run(db => new QuestionBankService(db, clock).CreateAsync(a.Id, new("Question " + i, "Explanation", "vi", [new("Correct", true), new("Wrong", false)]), staff, false));
@@ -98,11 +157,19 @@ try {
     var qr = new ScanQrRequest(a.QrCode!, visit.Id, Guid.NewGuid());
     var scans = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Run(db => Recognition(db).RecordQrAsync(qr, visitor))));
     Check(scans.Select(s => s.RecognitionId).Distinct().Count() == 1, "Concurrent retries create one recognition");
+    var collection = await Run(db => Recognition(db).GetCollectionAsync(visitor, null, 1, 4));
+    Check(collection.TotalCollected == 1 && collection.Items.Single().ArtifactId == a.Id, "Collection groups verified concurrent QR history");
+    Check(collection.Items.Single().ImageUrl == null, "Missing collection image uses placeholder");
+    Check((await Run(db => Recognition(db).GetCollectionAsync(other, null, 1, 4))).TotalCollected == 0, "Collection belongs to current visitor");
+    Check((await Run(db => Recognition(db).GetCollectionAsync(visitor, -1, 1, 4))).TotalCount == 0, "Museum filter excludes unrelated artifacts");
+    await setup.Artifacts.Where(x => x.Id == a.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsActive, false));
+    Check(!(await Run(db => Recognition(db).GetCollectionAsync(visitor, null, 1, 4))).Items.Single().Available, "Unavailable artifact remains collected");
+    await setup.Artifacts.Where(x => x.Id == a.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsActive, true));
     Check(await setup.Set<DailyQuizEntry>().CountAsync() == 1, "One daily unlock");
     Check(await setup.Set<PointTransaction>().CountAsync() == 1, "One scan award");
     await Reject(async () => await Run(db => Recognition(db).RecordQrAsync(qr with { QrCode = b.QrCode! }, visitor)), 409);
     await Reject(async () => await Run(db => Recognition(db).RecordQrAsync(new(c.QrCode!, visit.Id, Guid.NewGuid()), visitor)), 400);
-    var state = await Run(db => new VisitProgressService(db, clock).GetProgressAsync(visitor, visit.Id));
+    var state = await Run(db => new VisitProgressService(db, clock, Rewards(db)).GetProgressAsync(visitor, visit.Id));
     Check(state.NextArtifactId == b.Id && state.Stops.Count(s => s.LastVisitedAt != null) == 1, "QR updates correct stop");
     var nodeA = Guid.NewGuid(); var nodeB = Guid.NewGuid();
     var map = new IndoorMap { MuseumId = museum.Id, Name = "Published map", PublishedAt = clock.GetUtcNow().UtcDateTime };
@@ -111,14 +178,31 @@ try {
         Markers = [new() { Id = Guid.NewGuid(), Label = "A", ArtifactId = a.Id, NodeId = nodeA }, new() { Id = Guid.NewGuid(), Label = "B", ArtifactId = b.Id, NodeId = nodeB }],
         Edges = [new() { Id = Guid.NewGuid(), FromNodeId = nodeA, ToNodeId = nodeB }] });
     setup.Add(map); await setup.SaveChangesAsync();
-    var route = await Run(db => new VisitorNavigationService(db, new VisitProgressService(db, clock)).RouteToArtifactAsync(visitor, visit.Id, map.Id, null, false));
+    var route = await Run(db => new VisitorNavigationService(db, new VisitProgressService(db, clock, Rewards(db))).RouteToArtifactAsync(visitor, visit.Id, map.Id, null, false));
     Check(route.Revision == 7 && route.Route.NodeIds.SequenceEqual(new[] { nodeA, nodeB }), "Route uses published snapshot, not empty draft graph");
-    await Run(db => Recognition(db).RecordQrAsync(new(b.QrCode!, visit.Id, Guid.NewGuid()), visitor));
-    Check((await Run(db => new VisitProgressService(db, clock).CompleteTourAsync(visitor, visit.Id))).Status == VisitStatus.Completed, "Tour completes after all stops");
+    var secondScan = await Run(db => Recognition(db).RecordQrAsync(new(b.QrCode!, visit.Id, Guid.NewGuid()), visitor));
+    Check(secondScan.NewBadges.Any(x => x.Id == badge.Id), "Scan returns newly awarded badge");
+    await Run(async db => { await Rewards(db).SetRatesAsync(new(3, 5, 31)); return true; });
+    var tourBadge = await Run(db => Rewards(db).CreateBadgeAsync(new("TOUR_1", "Tour", museum.Id, "tours_completed", 1)));
+    var completed = await Run(db => new VisitProgressService(db, clock, Rewards(db)).CompleteTourAsync(visitor, visit.Id));
+    Check(completed.Status == VisitStatus.Completed && completed.PointsAwarded == 31 &&
+        completed.NewBadges.Any(b => b.Id == tourBadge.Id), "First tour grants configured points and badge");
     Check(await setup.Set<UserBadge>().CountAsync(x => x.UserId == visitor && x.BadgeId == badge.Id) == 1, "One badge grant");
+    var repeat = await Run(db => new VisitProgressService(db, clock, Rewards(db)).StartVisitAsync(visitor, new() { MuseumId = museum.Id, TourId = tour.Id }));
+    foreach (var artifact in new[] { a, b })
+        await Run(db => Recognition(db).RecordQrAsync(new(artifact.QrCode!, repeat.Id, Guid.NewGuid()), visitor));
+    var finishedAgain = await Run(db => new VisitProgressService(db, clock, Rewards(db)).CompleteTourAsync(visitor, repeat.Id));
+    Check(finishedAgain.PointsAwarded == 0 && finishedAgain.NewBadges.Count == 0, "Repeating a tour grants no extra rewards");
     var entry = await setup.Set<DailyQuizEntry>().SingleAsync();
     await Reject(async () => await Run(db => Attempts(db).StartAsync(new(entry.Id), other)), 404);
+    await Reject(async () => await Run(async db => { await new DailyQuizService(db, clock, options).SetDeferredAsync(entry.Id, true, other); return true; }), 404);
+    await Run(async db => { await new DailyQuizService(db, clock, options).SetDeferredAsync(entry.Id, true, visitor); return true; });
+    await Run(async db => { await new DailyQuizService(db, clock, options).SetDeferredAsync(entry.Id, true, visitor); return true; });
+    Check((await Run(db => new DailyQuizService(db, clock, options).GetTodayAsync(visitor))).Single().Status == "deferred", "Deferred quiz persists and repeat save is safe");
+    await Run(async db => { await new DailyQuizService(db, clock, options).SetDeferredAsync(entry.Id, false, visitor); return true; });
+    Check((await Run(db => new DailyQuizService(db, clock, options).GetTodayAsync(visitor))).Single().Status == "pending", "Remove deferred flag");
     var attempt = await Run(db => Attempts(db).StartAsync(new(entry.Id), visitor));
+    await Reject(async () => await Run(async db => { await new DailyQuizService(db, clock, options).SetDeferredAsync(entry.Id, true, visitor); return true; }), 409);
     Check(attempt.Questions.All(q => q.IsCorrect is null && q.Explanation is null), "No answer leak before submission");
     var first = attempt.Questions[0]; var correct = await setup.Set<QuestionOption>().SingleAsync(o => o.QuestionId == first.Id && o.IsCorrect);
     var foreignOption = await setup.Set<QuestionOption>().FirstAsync(o => o.QuestionId != first.Id);
@@ -129,6 +213,7 @@ try {
     await Reject(async () => await Run(db => Attempts(db).AnswerAsync(attempt.Id, new(first.Id, wrong.Id), visitor)), 409);
     var second = attempt.Questions[1]; var correct2 = await setup.Set<QuestionOption>().SingleAsync(o => o.QuestionId == second.Id && o.IsCorrect);
     var done = await Run(db => Attempts(db).AnswerAsync(attempt.Id, new(second.Id, correct2.Id), visitor));
+    Check(done.PointsEarned == 10, "Returns awarded points for both correct answers");
     Check(done.Status == "completed" && done.Score == 100, "Complete and score attempt");
     var reset = await Run(db => Attempts(db).ResetAsync(attempt.Id, visitor));
     Check(!reset.Questions.Select(q => q.Id).Intersect(attempt.Questions.Select(q => q.Id)).Any(), "Reset selects new questions");

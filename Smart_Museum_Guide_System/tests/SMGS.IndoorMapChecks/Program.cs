@@ -12,6 +12,19 @@ if (args.Contains("--inspect")) { await SchemaInspection.Run(); return; }
 var a = new MapNode { Id = Guid.NewGuid(), Label = "A", X = 0, Y = 0 };
 var b = new MapNode { Id = Guid.NewGuid(), Label = "B", X = 1, Y = 0 };
 var c = new MapNode { Id = Guid.NewGuid(), Label = "C", X = 1, Y = 1 };
+var stair1 = new MapNode { Id = Guid.NewGuid(), Label = "Thang A", Type = "stair", ConnectorCode = "A", X = 1 };
+var stair2 = new MapNode { Id = Guid.NewGuid(), Label = "Thang A", Type = "stair", ConnectorCode = "A" };
+var floor1 = new MapDocument { Id = 1, FloorId = 1, Nodes = [a, stair1], Edges = [new() { Id = Guid.NewGuid(), FromNodeId = a.Id, ToNodeId = stair1.Id }] };
+var floor2 = new MapDocument { Id = 2, FloorId = 2, Nodes = [stair2, c], Edges = [new() { Id = Guid.NewGuid(), FromNodeId = stair2.Id, ToNodeId = c.Id }] };
+var levels = new[] { floor1, floor2 };
+var multi = IndoorGraph.RouteAcrossFloors(levels, 1, a.Id, 2, c.Id, false);
+Check(multi.Select(s => s.MapId).SequenceEqual(new[] { 1, 2 }) && multi[0].NodeIds.Last() == stair1.Id
+    && multi[1].NodeIds.First() == stair2.Id, "route must follow the configured stairs across floors");
+Reject(() => IndoorGraph.RouteAcrossFloors(levels, 1, a.Id, 2, c.Id, true), "stairs in accessible route");
+stair1.Type = stair2.Type = "elevator";
+Check(IndoorGraph.RouteAcrossFloors(levels, 1, a.Id, 2, c.Id, true).Count == 2, "accessible route can use elevator");
+stair2.ConnectorCode = null;
+Reject(() => IndoorGraph.RouteAcrossFloors(levels, 1, a.Id, 2, c.Id, false), "unpaired connector");
 var graph = new MapDraft { Nodes = [a, b, c], Edges = [new() { Id = Guid.NewGuid(), FromNodeId = a.Id, ToNodeId = b.Id, Bidirectional = false }, new() { Id = Guid.NewGuid(), FromNodeId = b.Id, ToNodeId = c.Id, IsAccessible = false }] };
 var route = IndoorGraph.Route(graph, 1000, 200, a.Id, c.Id, false);
 Check(route.NodeIds.SequenceEqual(new[] { a.Id, b.Id, c.Id }) && route.Cost == 1200, "Dijkstra must use aspect-correct image distances");
@@ -51,7 +64,23 @@ using (var image = SKImage.FromBitmap(bitmap))
 var auth = (AuthorizeAttribute)Attribute.GetCustomAttribute(typeof(IndoorMapsController), typeof(AuthorizeAttribute))!;
 Check(auth.Roles!.Contains(RoleNames.MuseumStaff), "staff controller policy");
 Check(typeof(IndoorMapsController).GetMethod("Assign")!.GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>().Single().Roles == RoleNames.Admin, "assignment admin policy");
+Check(Attribute.IsDefined(typeof(VisitorDirectoryController), typeof(AuthorizeAttribute)), "visitor directory requires authentication");
+var destination = new MapMarker { Id = Guid.NewGuid(), ArtifactId = 11, GalleryId = 3, NodeId = a.Id, IsActive = true, IsDestination = true };
+var catalogMap = new MapDocument { FloorId = 2, Nodes = [a], Markers = [destination] };
+Check(VisitorMapCatalog.HasDestination(catalogMap, 11, 3, 2), "published destination links to its actual artifact room and floor");
+Check(!VisitorMapCatalog.HasDestination(catalogMap, 11, 3, 6), "other floor is excluded");
+Check(!VisitorMapCatalog.HasDestination(catalogMap, 11, 4, 2), "other room is excluded");
+destination.NodeId = Guid.NewGuid();
+Check(!VisitorMapCatalog.HasDestination(catalogMap, 11, 3, 2), "dangling destination node is excluded");
+destination.NodeId = a.Id;
+destination.IsActive = false;
+Check(!VisitorMapCatalog.HasDestination(catalogMap, 11, 3, 2), "inactive destination is excluded");
+destination.IsActive = true;
+catalogMap.Markers.Add(new MapMarker { Id = Guid.NewGuid(), ArtifactId = 11, GalleryId = 3, NodeId = a.Id, IsActive = true, IsDestination = true });
+Check(!VisitorMapCatalog.HasDestination(catalogMap, 11, 3, 2), "ambiguous duplicate destinations are excluded");
+Console.WriteLine("PASS: visitor catalog links, room/floor isolation, missing nodes, inactive/ambiguous destinations and authentication.");
 Console.WriteLine("PASS: graph validation, directed/accessibility routing, aspect ratio, warnings, real image decode and authorization policies.");
+if (args.Contains("--assignments")) await AssignmentChecks.RunAsync();
 if (args.Contains("--database")) await DatabaseChecks.RunAsync();
 
 static void Check(bool valid, string message) { if (!valid) throw new Exception(message); }
