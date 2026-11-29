@@ -90,6 +90,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         IndoorMapConfiguration.Configure(builder);
         CommerceConfiguration.Configure(builder);
         VisitorExperienceConfiguration.Configure(builder);
+        VoucherConfiguration.Configure(builder);
         builder.Entity<MuseumPresence>(e =>
         {
             e.ToTable("museum_presence");

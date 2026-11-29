@@ -3774,6 +3774,50 @@ namespace SMGS.Infrastructure.Migrations
                     b.HasOne("SMGS.Infrastructure.Identity.ApplicationUser", null).WithMany()
                         .HasForeignKey("StaffId").OnDelete(DeleteBehavior.Restrict).IsRequired();
                 });
+            modelBuilder.Entity("SMGS.Domain.Entities.VoucherOffer", b =>
+            {
+                b.Property<int>("Id").ValueGeneratedOnAdd().UseIdentityByDefaultColumn();
+                b.Property<string>("Name").IsRequired().HasMaxLength(120);
+                b.Property<string>("Target").IsRequired();
+                b.Property<int?>("MuseumId");
+                b.Property<string>("DiscountType").IsRequired();
+                b.Property<int>("DiscountValue");
+                b.Property<int>("PointsCost");
+                b.Property<bool>("IsActive");
+                b.HasKey("Id");
+                b.HasIndex("MuseumId");
+                b.ToTable("voucher_offers");
+                b.HasOne("SMGS.Domain.Entities.Museum", null).WithMany()
+                    .HasForeignKey("MuseumId").OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity("SMGS.Domain.Entities.RedeemedVoucher", b =>
+            {
+                b.Property<long>("Id").ValueGeneratedOnAdd().UseIdentityByDefaultColumn();
+                b.Property<int>("OfferId");
+                b.Property<Guid>("UserId");
+                b.Property<Guid>("RequestId");
+                b.Property<string>("Name").IsRequired().HasMaxLength(120);
+                b.Property<string>("Target").IsRequired();
+                b.Property<int?>("MuseumId");
+                b.Property<string>("DiscountType").IsRequired();
+                b.Property<int>("DiscountValue");
+                b.Property<int>("PointsCost");
+                b.Property<Guid?>("OrderId");
+                b.Property<Guid?>("CheckoutRequestId");
+                b.Property<decimal>("DiscountAmount").HasPrecision(18, 2);
+                b.HasKey("Id");
+                b.HasIndex("OfferId");
+                b.HasIndex("OrderId").IsUnique();
+                b.HasIndex("UserId", "RequestId").IsUnique();
+                b.ToTable("redeemed_vouchers");
+                b.HasOne("SMGS.Infrastructure.Identity.ApplicationUser", null).WithMany()
+                    .HasForeignKey("UserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("SMGS.Domain.Entities.VoucherOffer", null).WithMany()
+                    .HasForeignKey("OfferId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                b.HasOne("SMGS.Domain.Entities.PurchaseOrder", null).WithMany()
+                    .HasForeignKey("OrderId").OnDelete(DeleteBehavior.Restrict);
+            });
 #pragma warning restore 612, 618
         }
     }

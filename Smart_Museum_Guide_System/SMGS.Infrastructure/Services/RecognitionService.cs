@@ -39,23 +39,39 @@ public class RecognitionService(ApplicationDbContext db, IVisitProgressService p
         return new(items, totalCount, totalCollected, museums, page, (int)Math.Ceiling(totalCount / (double)take));
     }
 
-    public async Task<ScanResult> RecordQrAsync(ScanQrRequest request, Guid user)
+    public Task<ScanResult> RecordQrAsync(ScanQrRequest request, Guid user)
     {
-        if (request.Method is not (null or "qr" or "image"))
+        if (request.Method is not (null or "qr"))
             throw new ExperienceException("Phương thức nhận diện không hợp lệ.");
         if (request.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(request.QrCode) || request.QrCode.Length > 200)
             throw new ExperienceException("Mã QR không hợp lệ. Vui lòng thử quét lại.");
-        await using var tx = await db.Database.BeginTransactionAsync(); await ExperienceAccess.LockUser(db, user);
-        var old = await db.Set<RecognitionHistory>().SingleOrDefaultAsync(x => x.UserId == user && x.RequestId == request.RequestId);
+        return RecordAsync(request.RequestId, user, request.VisitId, request.QrCode.Trim(), null, request.Method == "qr");
+    }
+
+    public Task<ScanResult> RecordImageAsync(int artifactId, Guid requestId, Guid user) =>
+        RecordAsync(requestId, user, null, null, artifactId, false);
+
+    private async Task<ScanResult> RecordAsync(Guid requestId, Guid user, int? visitId, string? qrCode, int? artifactId, bool confirmedQr)
+    {
+        var method = artifactId.HasValue ? "image" : "qr";
+        await using var tx = await db.Database.BeginTransactionAsync();
+        await ExperienceAccess.LockUser(db, user);
+        var old = await db.Set<RecognitionHistory>().SingleOrDefaultAsync(x => x.UserId == user && x.RequestId == requestId);
         if (old is not null) {
-            var oldCode = await db.Artifacts.Where(a => a.Id == old.ArtifactId).Select(a => a.QrCode).SingleOrDefaultAsync();
-            if (old.Method != (request.Method ?? "qr") || (request.VisitId.HasValue && old.VisitId != request.VisitId) || oldCode != request.QrCode.Trim()) throw new ExperienceException("Yêu cầu quét mã QR này đã được xử lý cho hiện vật khác. Vui lòng thử lại.", 409);
+            var sameArtifact = artifactId.HasValue
+                ? old.ArtifactId == artifactId
+                : await db.Artifacts.AnyAsync(a => a.Id == old.ArtifactId && a.QrCode == qrCode);
+            if (old.Method != method || (visitId.HasValue && old.VisitId != visitId) || !sameArtifact)
+                throw new ExperienceException("Yêu cầu đã được dùng cho lần nhận diện khác.", 409);
             return new(old.Id, old.ArtifactId!.Value, old.VisitId, old.RecognizedAt);
         }
-        var artifact = await db.Artifacts.SingleOrDefaultAsync(a => a.QrCode == request.QrCode.Trim() && a.IsActive && a.Museum!.IsActive)
-            ?? throw new ExperienceException("QR không hợp lệ hoặc hiện vật không khả dụng.", 404);
+        var available = db.Artifacts.Where(a => a.IsActive && a.Museum!.IsActive);
+        var artifact = await (artifactId.HasValue
+            ? available.SingleOrDefaultAsync(a => a.Id == artifactId)
+            : available.SingleOrDefaultAsync(a => a.QrCode == qrCode))
+            ?? throw new ExperienceException("Không tìm thấy hiện vật khả dụng cho lần nhận diện này.", 404);
         var now = clock.GetUtcNow().UtcDateTime;
-        var effectiveVisitId = request.VisitId ?? await db.Visits
+        var effectiveVisitId = visitId ?? await db.Visits
             .Where(v => v.VisitorId == user && v.MuseumId == artifact.MuseumId && v.Status == VisitStatus.InProgress)
             .OrderByDescending(v => v.StartedAt)
             .Select(v => (int?)v.Id)
@@ -85,8 +101,8 @@ public class RecognitionService(ApplicationDbContext db, IVisitProgressService p
         }
 
         var history = new RecognitionHistory { UserId = user, VisitId = effectiveVisitId, ArtifactId = artifact.Id, RecognizedAt = now,
-            Method = request.Method ?? "qr", ConfirmedQrScan = request.Method == "qr",
-            IsSuccess = true, RequestId = request.RequestId };
+            Method = method, ConfirmedQrScan = confirmedQr,
+            IsSuccess = true, RequestId = requestId };
         db.Add(history); await db.SaveChangesAsync();
         await daily.UnlockAsync(history);
         var points = isTourStop ? await rewards.AwardScanPointsAsync(user, artifact.Id) : 0;

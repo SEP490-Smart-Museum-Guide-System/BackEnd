@@ -243,6 +243,16 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
         await ExperienceAccess.LockUser(db, user);
         var visit = await ExperienceAccess.Visit(db, visitId, user);
 
+        if (visit.Status == VisitStatus.Completed)
+        {
+            var version = visit.TourVersionId is int versionId
+                ? await db.Set<TourVersion>().Where(v => v.Id == versionId).Select(v => (int?)v.VersionNo).SingleOrDefaultAsync()
+                : null;
+            var completed = Map(visit, version);
+            completed.HasFeedback = await db.VisitFeedbacks.AnyAsync(f => f.VisitId == visitId);
+            return completed;
+        }
+
         if (visit.Status != VisitStatus.InProgress)
         {
             throw new ExperienceException("Lượt tham quan không ở trạng thái đang diễn ra.");
@@ -257,34 +267,20 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
                 .Select(v => (int?)v.VersionNo)
                 .SingleOrDefaultAsync();
 
-            var hasUnvisitedStop = await db.Set<TourVersionItem>()
-                .AnyAsync(i => i.TourVersionId == vid &&
-                               !db.Set<VisitItem>().Any(v => v.VisitId == visitId && v.ArtifactId == i.ArtifactId));
-
-            if (hasUnvisitedStop)
-            {
-                throw new ExperienceException("Hãy quét đủ điểm dừng trước khi hoàn thành tour.", 409);
-            }
+            await ValidateRequiredStopsAsync(visit, await db.Set<TourVersionItem>()
+                .Where(i => i.TourVersionId == vid).Select(i => i.ArtifactId).ToListAsync());
         }
         else if (visit.TourId is int tid)
         {
-            var hasUnvisitedStop = await db.Set<TourItem>()
-                .AnyAsync(i => i.TourId == tid &&
-                               !db.Set<VisitItem>().Any(v => v.VisitId == visitId && v.ArtifactId == i.ArtifactId));
-
-            if (hasUnvisitedStop)
-            {
-                throw new ExperienceException("Hãy quét đủ điểm dừng trước khi hoàn thành tour.", 409);
-            }
+            await ValidateRequiredStopsAsync(visit, await db.Set<TourItem>()
+                .Where(i => i.TourId == tid).Select(i => i.ArtifactId).ToListAsync());
         }
 
         if (visit.PersonalizedTourId is Guid personalId)
         {
             if (personal is null) throw new ExperienceException("Dịch vụ hành trình cá nhân chưa sẵn sàng.", 503);
             var plan = await personal.Get(personalId, user, default);
-            var seen = await db.Set<VisitItem>().Where(v => v.VisitId == visitId).Select(v => v.ArtifactId).ToListAsync();
-            if (plan.Stops.Any(s => !seen.Contains(s.ArtifactId)))
-                throw new ExperienceException("Hãy quét đủ điểm dừng trước khi hoàn thành hành trình cá nhân.", 409);
+            await ValidateRequiredStopsAsync(visit, plan.Stops.Select(s => s.ArtifactId));
         }
         visit.Status = VisitStatus.Completed;
         visit.CompletedAt = clock.GetUtcNow().UtcDateTime;
@@ -330,6 +326,20 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
         await db.SaveChangesAsync();
         await tx.CommitAsync();
         return Map(visit, versionNo);
+    }
+
+    private async Task ValidateRequiredStopsAsync(Visit visit, IEnumerable<int> required)
+    {
+        var seen = await db.Set<VisitItem>().Where(v => v.VisitId == visit.Id).Select(v => v.ArtifactId).ToListAsync();
+        var missing = required.Except(seen).ToArray();
+        if (missing.Length == 0) return;
+
+        var available = await db.Artifacts.CountAsync(a =>
+            missing.Contains(a.Id) && a.MuseumId == visit.MuseumId && a.IsActive && a.Museum!.IsActive);
+        if (available != missing.Length)
+            throw new ExperienceException("Một điểm dừng bắt buộc không còn khả dụng. Bạn có thể hủy lượt tham quan hoặc liên hệ nhân viên bảo tàng.", 409);
+
+        throw new ExperienceException("Hãy nhận diện đủ điểm dừng trước khi hoàn thành tour.", 409);
     }
 
     private async Task ValidateActiveArtifactsForVersionAsync(int museumId, int tourVersionId)

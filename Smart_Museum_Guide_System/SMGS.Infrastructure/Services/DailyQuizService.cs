@@ -13,7 +13,8 @@ public class DailyQuizService(ApplicationDbContext db, TimeProvider clock, IOpti
     public async Task UnlockAsync(RecognitionHistory r)
     {
         if (db.Database.CurrentTransaction is null) throw new InvalidOperationException("Unlock requires the recognition transaction.");
-        if (!r.IsSuccess || r.ArtifactId is null || r.Id == 0) throw new ExperienceException("Cáº§n láº§n nháº­n diá»‡n thÃ nh cÃ´ng Ä‘Ã£ lÆ°u.");
+        if (!r.IsSuccess || r.ArtifactId is null || r.Id == 0)
+            throw new ExperienceException("Hãy nhận diện hiện vật thành công để mở quiz.");
         var date = LocalDate(r.RecognizedAt, options.Value.TimeZoneId);
         var quizzes = await db.Set<Quiz>().Where(q => q.ArtifactId == r.ArtifactId && q.Status == "published").Select(q => q.Id).ToListAsync();
         var existing = await db.Set<DailyQuizEntry>().Where(e => e.UserId == r.UserId && e.EntryDate == date).Select(e => e.QuizId).ToListAsync();

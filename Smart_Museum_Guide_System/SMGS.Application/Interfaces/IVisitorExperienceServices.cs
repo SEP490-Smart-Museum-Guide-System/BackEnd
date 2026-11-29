@@ -38,6 +38,7 @@ public interface IRecognitionService
 {
     Task<ArtifactCollectionDto> GetCollectionAsync(Guid user, int? museumId, int page, int pageSize);
     Task<ScanResult> RecordQrAsync(ScanQrRequest request, Guid user);
+    Task<ScanResult> RecordImageAsync(int artifactId, Guid requestId, Guid user);
     Task<IReadOnlyList<RecognitionHistory>> GetHistoryAsync(Guid user, int page, int pageSize);
 }
 public interface IVisitorNavigationService

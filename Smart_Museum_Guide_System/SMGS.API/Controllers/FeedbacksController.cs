@@ -1,6 +1,9 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using SMGS.Application.DTOs.Common;
 using SMGS.Application.DTOs.Feedback.Request;
 using SMGS.Application.Interfaces;
 using SMGS.Domain.Constants;
@@ -22,8 +25,15 @@ public class FeedbacksController(IFeedbackService feedbackService, IAccountAdmin
     public async Task<IActionResult> Create([FromBody] CreateFeedbackRequestDto dto)
     {
         if (!TryGetUserId(out var userId)) return Unauthorized();
-        var response = await feedbackService.CreateAsync(userId, dto);
-        return StatusCode(response.StatusCode, response);
+        try
+        {
+            var response = await feedbackService.CreateAsync(userId, dto);
+            return StatusCode(response.StatusCode, response);
+        }
+        catch (DbUpdateException e) when (IsDuplicate(e, "IX_visit_feedbacks_VisitId"))
+        {
+            return Conflict(ResponseDto<object>.Fail("Lượt tham quan này đã được đánh giá.", 409));
+        }
     }
 
     /// <summary>Sửa đánh giá (trong thời hạn cho phép).</summary>
@@ -70,8 +80,15 @@ public class FeedbacksController(IFeedbackService feedbackService, IAccountAdmin
         var feedback = await feedbackRepository.GetByIdAsync(id);
         if (feedback?.Visit == null) return NotFound();
         if (!await accounts.CanManageMuseumAsync(userId, false, feedback.Visit.MuseumId)) return Forbid();
-        var response = await feedbackService.RespondAsync(id, userId, dto);
-        return StatusCode(response.StatusCode, response);
+        try
+        {
+            var response = await feedbackService.RespondAsync(id, userId, dto);
+            return StatusCode(response.StatusCode, response);
+        }
+        catch (DbUpdateException e) when (IsDuplicate(e, "IX_staff_responses_FeedbackId"))
+        {
+            return Conflict(ResponseDto<object>.Fail("Phản hồi đã được cập nhật. Vui lòng tải lại đánh giá.", 409));
+        }
     }
 
     // ─────────────────────────── System Staff / Admin ───────────────────────────
@@ -93,6 +110,10 @@ public class FeedbacksController(IFeedbackService feedbackService, IAccountAdmin
         var response = await feedbackService.ModerateAsync(id, dto);
         return StatusCode(response.StatusCode, response);
     }
+
+    private static bool IsDuplicate(DbUpdateException error, string constraint) =>
+        error.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } postgres
+        && postgres.ConstraintName == constraint;
 
     private bool TryGetUserId(out Guid userId) =>
         Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out userId);

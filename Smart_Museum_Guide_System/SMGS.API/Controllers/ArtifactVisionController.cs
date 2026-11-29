@@ -5,7 +5,9 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using SMGS.Application.DTOs.Common;
+using SMGS.Application.DTOs.Experience;
 using SMGS.Application.Interfaces;
 using SMGS.Domain.Constants;
 using SMGS.Domain.Entities;
@@ -16,7 +18,8 @@ namespace SMGS.API.Controllers;
 [ApiController]
 [Authorize]
 public class ArtifactVisionController(IAccountAdminService scopes, ApplicationDbContext db,
-    IHttpClientFactory clients, IConfiguration config) : ControllerBase
+    IHttpClientFactory clients, IConfiguration config, IRecognitionService? recognition = null,
+    ILogger<ArtifactVisionController>? logger = null) : ControllerBase
 {
     private Guid UserId => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : Guid.Empty;
     private bool Admin => User.IsInRole(RoleNames.Admin);
@@ -37,7 +40,10 @@ public class ArtifactVisionController(IAccountAdminService scopes, ApplicationDb
         var key = config["AiVision:ServiceKey"];
         if (string.IsNullOrWhiteSpace(key) || !Uri.TryCreate(config["AiVision:BaseUrl"], UriKind.Absolute, out var uri)
             || uri.Scheme is not ("http" or "https"))
-            throw new VisionError(503, "Chưa cấu hình AiVision:BaseUrl / AiVision:ServiceKey tại Backend.");
+        {
+            logger?.LogError("Vision service URL or credentials are missing or invalid.");
+            throw new VisionError(503, "Dịch vụ nhận diện đang tạm gián đoạn. Vui lòng thử lại sau.");
+        }
         using var request = new HttpRequestMessage(method, uri.ToString().TrimEnd('/') + path) { Content = body };
         request.Headers.Add("X-Service-Key", key);
         using var response = await clients.CreateClient("artifact-vision").SendAsync(request, ct);
@@ -45,13 +51,15 @@ public class ArtifactVisionController(IAccountAdminService scopes, ApplicationDb
         {
             var status = (int)response.StatusCode;
             var message = "Không thể xử lý yêu cầu nhận diện.";
-            try
+            if (status == 413) message = "Ảnh vượt quá dung lượng cho phép.";
+            if (status == 415) message = "Ảnh bị lỗi hoặc có định dạng không được hỗ trợ.";
+            if (status >= 500) message = "Dịch vụ nhận diện đang tạm gián đoạn. Vui lòng thử lại sau.";
+            if (status is 401 or 403)
             {
-                var error = await response.Content.ReadFromJsonAsync<JsonObject>(ct);
-                if (error?["detail"] is JsonValue value && value.TryGetValue<string>(out var detail)) message = detail;
+                logger?.LogWarning("Vision service rejected service authentication with status {Status}.", status);
+                status = 503;
+                message = "Dịch vụ nhận diện đang tạm gián đoạn. Vui lòng thử lại sau.";
             }
-            catch (JsonException) { }
-            if (status is 401 or 403) { status = 503; message = "Khóa kết nối Vision tại Backend chưa đúng."; }
             throw new VisionError(status, message);
         }
         return await response.Content.ReadFromJsonAsync<JsonObject>(ct) ?? throw new JsonException();
@@ -97,9 +105,12 @@ public class ArtifactVisionController(IAccountAdminService scopes, ApplicationDb
     [RequestSizeLimit(12L * 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = 12L * 1024 * 1024)]
     public Task<IActionResult> Recognize(IFormFile image, [FromQuery(Name = "top_k")] int topK = 3,
-        [FromQuery(Name = "museum_id")] int? museumId = null, CancellationToken ct = default) => Run(async () =>
+        [FromQuery(Name = "museum_id")] int? museumId = null, CancellationToken ct = default,
+        [FromQuery] Guid? requestId = null) => Run(async () =>
     {
-        if (topK is < 1 or > 10 || museumId is <= 0) throw new VisionError(422, "Tham số nhận diện không hợp lệ.");
+        if (topK is < 1 or > 10 || museumId is <= 0 || requestId == Guid.Empty)
+            throw new VisionError(422, "Tham số nhận diện không hợp lệ.");
+        if (requestId.HasValue && !User.IsInRole(RoleNames.Visitor)) return Forbid();
         using var form = ImageForm(image);
         // Recognition exposes only active artifacts with current published content,
         // even when the derived index still contains draft/deactivated references.
@@ -118,14 +129,46 @@ public class ArtifactVisionController(IAccountAdminService scopes, ApplicationDb
         var allowed = ids.ToHashSet();
         var filtered = new JsonArray();
         foreach (var candidate in candidates)
-            if (candidate?["artifactId"]?.GetValue<int>() is int id && allowed.Contains(id)) filtered.Add(candidate.DeepClone());
-        var winner = result["artifactId"]?.GetValue<int>();
+        {
+            if (candidate is not JsonObject row || row["artifactId"] is not JsonValue value || !value.TryGetValue<int>(out var id))
+                throw new JsonException();
+            if (allowed.Contains(id)) filtered.Add(candidate.DeepClone());
+        }
+        int? winner = null;
+        if (result["artifactId"] is { } winnerNode)
+        {
+            if (winnerNode is not JsonValue value || !value.TryGetValue<int>(out var id))
+                throw new JsonException();
+            winner = id;
+        }
+        if (result["matched"] is not JsonValue matchNode || !matchNode.TryGetValue<bool>(out var matched))
+            throw new JsonException();
+        result.Remove("recording");
+        result.Remove("recordingFailed");
         if (filtered.Count != candidates.Count || (winner.HasValue && !allowed.Contains(winner.Value)))
         {
             result["matched"] = false; result["artifactId"] = null; result["requiresConfirmation"] = true; result["margin"] = 0;
             result["similarity"] = filtered.FirstOrDefault()?["similarity"]?.DeepClone() ?? JsonValue.Create(0);
         }
         result["candidates"] = filtered;
+        var requiresConfirmation = result["requiresConfirmation"] is JsonValue confirmation
+            && confirmation.TryGetValue<bool>(out var required) && required;
+        if (requiresConfirmation) result["matched"] = false;
+        if (requestId is Guid scanId && matched && !requiresConfirmation && winner is int artifactId &&
+            filtered.Count == candidates.Count && allowed.Contains(artifactId))
+        {
+            if (recognition is null) throw new VisionError(503, "Chưa thể lưu lần nhận diện. Vui lòng thử lại sau.");
+            try
+            {
+                result["recording"] = JsonSerializer.SerializeToNode(
+                    await recognition.RecordImageAsync(artifactId, scanId, UserId), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            }
+            catch (Exception e) when (e is ExperienceException or DbUpdateException or NpgsqlException)
+            {
+                logger?.LogWarning(e, "Unable to record Vision match {ArtifactId}.", artifactId);
+                result["recordingFailed"] = true;
+            }
+        }
         return Ok(ResponseDto<JsonObject>.Success(result));
     }, ct);
 }

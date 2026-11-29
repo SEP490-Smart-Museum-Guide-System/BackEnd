@@ -39,7 +39,7 @@ internal static class MuseumDiscoveryChecks
         }
 
         await recognition(db).RecordQrAsync(new("A", null, Guid.NewGuid()), user.Id);
-        await recognition(db).RecordQrAsync(new("A", null, Guid.NewGuid(), "image"), user.Id);
+        await recognition(db).RecordImageAsync(c.Id, Guid.NewGuid(), user.Id);
         var empty = await Summary(first.Id);
         if (empty.GetProperty("qrArtifactCount").GetInt32() != 3 || empty.GetProperty("topArtifacts").GetArrayLength() != 0)
             throw new Exception("QR eligibility or exclusion of legacy/image recognition failed.");

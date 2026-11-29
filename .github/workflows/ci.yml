@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: backend-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build-and-check:
@@ -41,7 +41,84 @@ jobs:
             SMGS.FeedbackChecks \
             SMGS.IndoorMapChecks \
             SMGS.MediaChecks \
-            SMGS.TourChecks; do
+            SMGS.TourChecks \
+            SMGS.ExperienceChecks; do
             echo "Running ${project}"
-            dotnet run --no-build --configuration Release --project "${tests_dir}/${project}/${project}.csproj"
+            dotnet run --configuration Release --project "${tests_dir}/${project}/${project}.csproj"
           done
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build-and-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ap-southeast-2
+      INSTANCE_ID: i-01915e4c9035c7542
+      RELEASE_BUCKET: smgs-release-263824391117-7566eb9-demo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Package API and database migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=Smart_Museum_Guide_System
+          mkdir -p release/app
+          dotnet build "$root/SMGS.API" -c Release
+          dotnet tool install dotnet-ef --version 8.0.0 --tool-path "$RUNNER_TEMP/ef"
+          # The live database already contains this baseline and predates the replacement initial migration.
+          "$RUNNER_TEMP/ef/dotnet-ef" migrations script 20261127140000_AddMuseumCategories \
+            --idempotent --no-transactions --no-build --configuration Release \
+            --project "$root/SMGS.Infrastructure" --startup-project "$root/SMGS.API" \
+            --output release/migrate.sql
+          # EC2 prepends session SQL before streaming this file, so a UTF-8 BOM
+          # would appear inside the SQL stream. Keep baseline-only packages nonempty.
+          LC_ALL=C sed '1s/^\xEF\xBB\xBF//' release/migrate.sql > release/migrate.normalized.sql
+          if ! LC_ALL=C grep -q '[^[:space:]]' release/migrate.normalized.sql; then
+            printf '%s\n' '-- No database migrations after the deployment baseline.' > release/migrate.normalized.sql
+          fi
+          mv release/migrate.normalized.sql release/migrate.sql
+          dotnet publish "$root/SMGS.API" -c Release -r linux-x64 --self-contained -o release/app
+          rm -f release/app/appsettings*.json
+          tar -czf "$RUNNER_TEMP/backend.tar.gz" -C release app migrate.sql
+      - name: Authenticate to AWS with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: arn:aws:iam::263824391117:role/smgs-github-main-deploy
+      - name: Deploy and verify EC2
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/backend.tar.gz"
+          digest=$(sha256sum "$archive" | cut -d' ' -f1)
+          aws s3 cp "$archive" "s3://$RELEASE_BUCKET/ci/$GITHUB_SHA/$digest.tar.gz" --only-show-errors
+          command_id=$(aws ssm send-command --document-name SMGS-DeployBackend \
+            --instance-ids "$INSTANCE_ID" --parameters "revision=$GITHUB_SHA,digest=$digest" \
+            --query Command.CommandId --output text)
+          for attempt in {1..120}; do
+            status=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>&1) || {
+              if [[ "$status" != *InvocationDoesNotExist* ]]; then echo "$status"; exit 1; fi
+              status=Pending
+            }
+            case "$status" in
+              Success|Cancelled|TimedOut|Failed)
+                aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+                  --query '[StandardOutputContent,StandardErrorContent]' --output text
+                test "$status" = Success
+                exit
+                ;;
+            esac
+            sleep 5
+          done
+          echo "Timed out waiting for SSM command $command_id"
+          exit 1
