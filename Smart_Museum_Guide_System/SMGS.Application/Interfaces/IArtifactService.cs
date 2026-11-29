@@ -10,7 +10,7 @@ public interface IArtifactService
         int? museumId, int? galleryId, string? keyword, bool? isActive, int page, int pageSize, int? topicId = null, string languageCode = "vi");
 
     Task<ResponseDto<ArtifactResponseDto>> GetByIdAsync(int id, string languageCode = "vi");
-    Task<ResponseDto<ArtifactResponseDto>> CreateAsync(CreateArtifactRequestDto dto);
+    Task<ResponseDto<ArtifactResponseDto>> CreateAsync(CreateArtifactRequestDto dto, Guid? createdBy = null);
     Task<ResponseDto<ArtifactResponseDto>> UpdateAsync(int id, UpdateArtifactRequestDto dto);
     Task<ResponseDto<object>> DeleteAsync(int id);
 

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Identity;
@@ -10,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using SMGS.Application.DTOs.Auth.Response;
 using SMGS.Application.DTOs.Common;
+using SMGS.Domain.Entities;
 using SMGS.Infrastructure;
 using SMGS.Infrastructure.Data;
 using SMGS.Infrastructure.Identity;
@@ -102,7 +104,18 @@ internal static class HttpChecks
             Check((await http.PostAsJsonAsync("/api/auth/login", new { request.email, password = request.password.Trim() })).StatusCode == HttpStatusCode.Unauthorized,
                 "Password whitespace must be preserved.");
             var adminLogin = await http.PostAsJsonAsync("/api/auth/login", new { email = staff.Email, password = " TestPass1 " });
-            Check((await adminLogin.Content.ReadFromJsonAsync<ResponseDto<TokenResponseDto>>())!.Data!.Roles.Single() == "Admin", "Staff role response mismatch.");
+            var admin = (await adminLogin.Content.ReadFromJsonAsync<ResponseDto<TokenResponseDto>>())!.Data!;
+            Check(admin.Roles.Single() == "Admin", "Staff role response mismatch.");
+            using var failedAdminLogin = await http.PostAsJsonAsync("/api/auth/login", new { email = staff.Email, password = "Wrong password1" });
+            Check(failedAdminLogin.StatusCode == HttpStatusCode.Unauthorized, "Incorrect admin login must fail.");
+            using var auditRequest = new HttpRequestMessage(HttpMethod.Get, "/api/admin/audit-events?category=security&action=login");
+            auditRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin.AccessToken);
+            using var auditResponse = await http.SendAsync(auditRequest);
+            var audit = (await auditResponse.Content.ReadFromJsonAsync<ResponseDto<PaginatedResponseDto<AuditEvent>>>())?.Data;
+            Check(auditResponse.IsSuccessStatusCode && audit?.TotalCount == 2 &&
+                audit.Items.All(row => row.ActorId == staff.Id) &&
+                audit.Items.Select(row => row.Outcome).Order().SequenceEqual(["failed", "success"]),
+                "Admin login logs must identify the account for accepted and rejected credentials.");
             Console.WriteLine("PASS: real HTTP register/login, PostgreSQL Identity, duplicate/invalid credentials, password whitespace, Visitor-only registration and CORS allow/deny.");
             if (hold)
             {

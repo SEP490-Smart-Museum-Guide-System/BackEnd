@@ -43,7 +43,7 @@ public class ArtifactService(
         return ResponseDto<ArtifactResponseDto>.Success(MapToDto(artifact, languageCode));
     }
 
-    public async Task<ResponseDto<ArtifactResponseDto>> CreateAsync(CreateArtifactRequestDto dto)
+    public async Task<ResponseDto<ArtifactResponseDto>> CreateAsync(CreateArtifactRequestDto dto, Guid? createdBy = null)
     {
         var qrCode = dto.QrCode?.Trim();
         if (string.IsNullOrWhiteSpace(qrCode))
@@ -69,7 +69,8 @@ public class ArtifactService(
             MapIcon = dto.MapIcon?.Trim(),
             AccessLevel = dto.AccessLevel,
             IsActive = true,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = DateTime.UtcNow,
+            CreatedBy = createdBy
         };
 
         var (created, error) = await artifactRepo.CreateAsync(artifact, dto.TopicIds ?? []);

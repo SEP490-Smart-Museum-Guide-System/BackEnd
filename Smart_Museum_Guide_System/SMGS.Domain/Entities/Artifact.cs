@@ -36,6 +36,7 @@ public class Artifact
 
     public bool IsActive { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public Guid? CreatedBy { get; set; }
 
     // Navigation properties
     public Museum? Museum { get; set; }

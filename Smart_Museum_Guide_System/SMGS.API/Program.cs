@@ -5,16 +5,18 @@ using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
 using Microsoft.OpenApi.Models;
 using SMGS.Application.DTOs.Common;
+using SMGS.Application.DTOs.Auth.Response;
 using SMGS.Infrastructure;
 using SMGS.Infrastructure.Data;
 using SMGS.Infrastructure.Services;
 using SMGS.API.Localization;
+using SMGS.API.Auditing;
 
 var builder = WebApplication.CreateBuilder(args);
 if (string.IsNullOrEmpty(builder.Configuration["VietMap:ApiKey"]))
     builder.Configuration.AddJsonFile("vietmap.local.json", optional: true);
 
-builder.Services.AddControllers().ConfigureApiBehaviorOptions(options =>
+builder.Services.AddControllers(options => options.Filters.Add<AuditResultFilter>()).ConfigureApiBehaviorOptions(options =>
 {
     options.InvalidModelStateResponseFactory = _ => new BadRequestObjectResult(
         ResponseDto<object>.Fail("Dữ liệu yêu cầu không hợp lệ.", 400));
@@ -40,6 +42,7 @@ builder.Services.AddSwaggerGen(options =>
 });
 
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddScoped<LoginAuditIdentity>();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<IOptions<JwtSettings>>((options, settings) =>
@@ -135,6 +138,7 @@ if (!app.Environment.IsDevelopment()) app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors("Frontend");
 app.UseAuthentication();
+app.UseMiddleware<AuditMiddleware>();
 app.UseMiddleware<RequestLanguageMiddleware>();
 app.UseRateLimiter();
 app.UseAuthorization();

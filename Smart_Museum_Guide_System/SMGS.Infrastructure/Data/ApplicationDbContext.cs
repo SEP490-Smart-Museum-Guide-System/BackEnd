@@ -11,6 +11,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<Museum> Museums => Set<Museum>();
+    public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<MuseumTranslation> MuseumTranslations => Set<MuseumTranslation>();
     public DbSet<ArtifactTranslation> ArtifactTranslations => Set<ArtifactTranslation>();
     public DbSet<City> Cities => Set<City>();
@@ -24,6 +25,14 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ArtifactContent> ArtifactContents => Set<ArtifactContent>();
     public DbSet<ArtifactContentVersion> ArtifactContentVersions => Set<ArtifactContentVersion>();
     public DbSet<ContentNotificationEvent> ContentNotificationEvents => Set<ContentNotificationEvent>();
+
+    public Task<int> PruneArtifactHistoryAsync(int contentId, CancellationToken token = default)
+    {
+        var expired = ArtifactContentVersions.Where(v => v.ArtifactContentId == contentId && v.Status == ContentStatuses.Archived)
+            .OrderByDescending(v => v.VersionNo).Select(v => v.Id).Skip(1);
+        return ArtifactContentVersions.Where(v => expired.Contains(v.Id) &&
+            !ContentNotificationEvents.Any(e => e.VersionId == v.Id)).ExecuteDeleteAsync(token);
+    }
     public DbSet<Artifact> Artifacts => Set<Artifact>();
     public DbSet<Topic> Topics => Set<Topic>();
     public DbSet<ArtifactTopic> ArtifactTopics => Set<ArtifactTopic>();
@@ -92,6 +101,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.ToTable("visitor_home");
             entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.Revision).IsConcurrencyToken();
+        });
+        builder.Entity<AuditEvent>(entity =>
+        {
+            entity.ToTable("audit_events");
+            entity.HasIndex(x => x.OccurredAt);
+            entity.HasIndex(x => new { x.Category, x.OccurredAt });
         });
         IndoorMapConfiguration.Configure(builder);
         CommerceConfiguration.Configure(builder);

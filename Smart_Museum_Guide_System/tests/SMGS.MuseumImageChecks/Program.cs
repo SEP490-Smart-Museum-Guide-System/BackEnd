@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SkiaSharp;
+using SMGS.API.Auditing;
 using SMGS.API.Controllers;
 using SMGS.Application.Interfaces;
 using SMGS.Application.Services;
@@ -54,11 +55,12 @@ builder.Services.AddScoped<IMuseumService, MuseumService>();
 builder.Services.AddSingleton<MuseumImageStore>();
 // Real service/repository and HTTP with isolated EF InMemory + storage fixtures; no PostgreSQL/R2 writes.
 builder.Services.AddDbContext<ApplicationDbContext>(ConfigureDb);
-builder.Services.AddControllers().AddApplicationPart(typeof(MuseumImagesController).Assembly);
+builder.Services.AddControllers(options => options.Filters.Add<AuditResultFilter>())
+    .AddApplicationPart(typeof(MuseumImagesController).Assembly);
 builder.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, TestAuth>("Test", _ => { });
 builder.Services.AddAuthorization();
 await using var app = builder.Build();
-app.UseAuthentication(); app.UseAuthorization(); app.MapControllers();
+app.UseAuthentication(); app.UseMiddleware<AuditMiddleware>(); app.UseAuthorization(); app.MapControllers();
 await app.StartAsync();
 try {
     var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
@@ -104,6 +106,9 @@ try {
     }
     var categories = await client.GetFromJsonAsync<JsonElement>("/api/museum-categories");
     Check(categories.GetProperty("data").GetArrayLength() == 2, "Public category listing excludes inactive rows");
+    Check(categories.GetProperty("data")[0].GetProperty("nameEn").GetString() == "History" &&
+        result.RootElement.GetProperty("data").GetProperty("categories")[1].GetProperty("nameEn").GetString() == "Culture",
+        "The category list and museum payload expose English labels.");
     var url = result.RootElement.GetProperty("data").GetProperty("coverImageUrl").GetString()!;
     Check(await inspection.Museums.CountAsync() == 1, "One create must produce one museum");
     using var fetched = await client.GetAsync(url);
@@ -153,7 +158,7 @@ try {
         using var request = new HttpRequestMessage(HttpMethod.Post, homePath);
         request.Headers.Add("X-Test-Role", role);
         using var form = new MultipartFormDataContent();
-        form.Add(JsonContent.Create(new { revision, title = "Bảo tàng", slides }), "draft");
+        form.Add(JsonContent.Create(new { revision, title = "Bảo tàng", titleEn = revision == Guid.Empty ? "Museum" : null, slides }), "draft");
         foreach (var image in images)
             form.Add(new ByteArrayContent(image), "files", "cover.png");
         request.Content = form;
@@ -165,7 +170,7 @@ try {
     object[] initialSlides =
     [
         new { fileIndex = 0, title = "Kiến trúc", caption = "Mặt tiền" },
-        new { fileIndex = 1, title = "Không gian", caption = "Sảnh chính" }
+        new { fileIndex = 1, title = "Không gian", caption = "Sảnh chính", titleEn = "Interior", captionEn = "Main hall" }
     ];
     using var forbiddenHome = await SaveHome("Visitor", Guid.Empty, initialSlides, png, png);
     Check(forbiddenHome.StatusCode == HttpStatusCode.Forbidden, "Visitor cannot save homepage");
@@ -191,11 +196,41 @@ try {
         [new { name = secondName, caption = "Sảnh" }]);
     Check(updatedHome.IsSuccessStatusCode, "Admin can keep an existing image and update its caption");
     var finalHome = await client.GetFromJsonAsync<JsonElement>(homePath);
-    var finalSlides = finalHome.GetProperty("data").GetProperty("slides");
+    var finalData = finalHome.GetProperty("data");
+    var finalSlides = finalData.GetProperty("slides");
     Check(finalSlides.GetArrayLength() == 1 && finalSlides[0].GetProperty("name").GetString() == secondName &&
         finalSlides[0].GetProperty("caption").GetString() == "Sảnh", "Visitor reads the updated carousel");
+    Check(finalData.GetProperty("titleEn").GetString() == "Museum" &&
+        finalSlides[0].GetProperty("titleEn").GetString() == "Interior" &&
+        finalSlides[0].GetProperty("captionEn").GetString() == "Main hall",
+        "Visitor reads the saved English copy after a Vietnamese-only edit.");
     using var removedImage = await client.GetAsync($"{homePath}/images/{firstName}");
     Check(removedImage.StatusCode == HttpStatusCode.NotFound, "Removed image is no longer public");
+
+    const string auditPath = "/api/admin/audit-events";
+    using var anonymousAudit = await client.GetAsync(auditPath);
+    Check(anonymousAudit.StatusCode == HttpStatusCode.Unauthorized, "Audit events require authentication");
+    using var visitorAuditRequest = new HttpRequestMessage(HttpMethod.Get, auditPath);
+    visitorAuditRequest.Headers.Add("X-Test-Role", "Visitor");
+    using var visitorAudit = await client.SendAsync(visitorAuditRequest);
+    Check(visitorAudit.StatusCode == HttpStatusCode.Forbidden, "Audit events require Admin");
+
+    var start = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddMinutes(-5).ToString("O"));
+    var end = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddMinutes(5).ToString("O"));
+    using var adminAuditRequest = new HttpRequestMessage(HttpMethod.Get,
+        $"{auditPath}?category=museums&action=create&outcome=success&target={id}&from={start}&to={end}&pageSize=1");
+    adminAuditRequest.Headers.Add("X-Test-Role", "Admin");
+    using var adminAudit = await client.SendAsync(adminAuditRequest);
+    Check(adminAudit.IsSuccessStatusCode, "Admin can query the audit API");
+    var auditData = (await adminAudit.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+    var auditRow = auditData.GetProperty("items")[0];
+    Check(auditData.GetProperty("totalCount").GetInt32() == 1 &&
+        auditRow.GetProperty("roles").GetString() == "Admin" &&
+        auditRow.GetProperty("statusCode").GetInt32() == 201 &&
+        auditRow.GetProperty("occurredAt").GetDateTimeOffset().Offset == TimeSpan.Zero &&
+        auditRow.GetProperty("after").GetString()!.Contains("cityCode") &&
+        await inspection.AuditEvents.AnyAsync(x => x.Category == "museums" && x.Outcome == "denied"),
+        "Audit API must filter persisted activity, protect role access, and return UTC and selected changes");
 
     Console.WriteLine("PASS: HTTP multipart create/update, actual service/repository, scoped R2 keys, image retrieval, role denials, failure cleanup, safe storage errors, shared-image retention and removal. EF InMemory/storage fixtures; no live PostgreSQL/R2 or transaction rollback proof.");
 } finally {

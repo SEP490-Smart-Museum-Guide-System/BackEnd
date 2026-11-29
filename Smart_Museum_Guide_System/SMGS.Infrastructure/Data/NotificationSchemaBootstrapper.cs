@@ -72,6 +72,7 @@ public static class NotificationSchemaBootstrapper
             "SlidesJson" text NOT NULL,
             CONSTRAINT "PK_visitor_home" PRIMARY KEY ("Id")
         );
+        ALTER TABLE "visitor_home" ADD COLUMN IF NOT EXISTS "TitleEn" text;
         INSERT INTO "visitor_home" ("Id", "Revision", "Title", "SlidesJson")
         VALUES (1, '00000000-0000-0000-0000-000000000000', '', '[]')
         ON CONFLICT ("Id") DO NOTHING;

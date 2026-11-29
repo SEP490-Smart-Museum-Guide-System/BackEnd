@@ -1,6 +1,24 @@
 namespace SMGS.Application.DTOs.Museum.Response;
 
-public record MuseumCategorySummary(int Id, string Code, string Name);
+public record MuseumCategorySummary(int Id, string Code, string Name)
+{
+    public string NameEn => Code switch
+    {
+        "history" => "History",
+        "culture" => "Culture",
+        "art" => "Fine Arts",
+        "military" => "Military and War",
+        "ethnology" => "Ethnology",
+        "archaeology" => "Archaeology",
+        "memorial" => "Notable Figures and Memorials",
+        "science" => "Science and Technology",
+        "nature" => "Nature and Geology",
+        "specialized" => "Specialized",
+        "general" => "General",
+        "other" => "Other",
+        _ => Name
+    };
+}
 
 public class MuseumResponseDto
 {

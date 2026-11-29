@@ -178,6 +178,9 @@ sealed class ContentRepository : IArtifactContentRepository
     public Task<bool> IsValidAudioAsync(int artifactId, string audioUrl) => Task.FromResult(artifactId == 1 && audioUrl == "/api/artifacts/1/media/5/file");
     public Task<ArtifactContentVersion?> FindSubmissionAsync(Guid userId, Guid submissionId) => Task.FromResult(versions.FirstOrDefault(v => v.CreatedBy == userId && v.SubmissionId == submissionId));
     public Task<ArtifactContentVersion?> GetByIdAsync(int id) => Task.FromResult(versions.FirstOrDefault(v => v.Id == id));
+    public Task<List<ArtifactContentVersion>> GetHistoryAsync(int artifactId, string? languageCode) => Task.FromResult(versions
+        .Where(v => v.Content.ArtifactId == artifactId && (languageCode == null || v.Content.LanguageCode == languageCode))
+        .OrderBy(v => v.Content.LanguageCode).ThenByDescending(v => v.VersionNo).ToList());
     public Task<ArtifactContentVersion?> GetPublishedAsync(int id, string language) => Task.FromResult(versions.FirstOrDefault(v => v.IsCurrent && v.Content.LanguageCode == language));
     public Task<(List<ArtifactContentVersion> Items, int TotalCount)> GetPagedAsync(int? museum, int? artifact, string? status, int page, int size, Guid? scopeUserId = null) => Task.FromResult((versions.ToList(), versions.Count));
     public Task<bool> CreateAsync(int id, string language, ArtifactContentVersion version)

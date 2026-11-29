@@ -40,6 +40,9 @@ public sealed class ContentNotificationWorker(IServiceScopeFactory scopes, ILogg
         if (item is null) return false;
         var version = await db.ArtifactContentVersions.Include(v => v.Content).ThenInclude(c => c.Artifact)
             .SingleAsync(v => v.Id == item.VersionId, token);
+        // Serialize cleanup with other deliveries and publication for this language.
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM artifact_contents WHERE \"Id\" = {version.ArtifactContentId} FOR UPDATE", token);
         var artifact = version.Content.Artifact;
         var lang = version.Content.LanguageCode.ToUpperInvariant();
         if (item.Kind == NotificationTypes.ContentSubmitted)
@@ -61,6 +64,7 @@ public sealed class ContentNotificationWorker(IServiceScopeFactory scopes, ILogg
         // removal commit together. Failure or shutdown rolls both back for a later retry.
         db.ContentNotificationEvents.Remove(item);
         await db.SaveChangesAsync(token);
+        await db.PruneArtifactHistoryAsync(version.ArtifactContentId, token);
         await transaction.CommitAsync(token);
         return true;
     }

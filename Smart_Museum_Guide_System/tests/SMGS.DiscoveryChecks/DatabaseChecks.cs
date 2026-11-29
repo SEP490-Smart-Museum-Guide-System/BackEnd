@@ -3,6 +3,9 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
+using Microsoft.AspNetCore.Mvc;
+using SMGS.API.Controllers;
+using SMGS.Application.DTOs.Common;
 using SMGS.Domain.Entities;
 using SMGS.Infrastructure.Data;
 using SMGS.Infrastructure.Repositories;
@@ -28,6 +31,19 @@ internal static class DatabaseChecks
         {
             // The removed historical migrations cannot prove an upgrade. Test the shipped baseline honestly.
             await db.Database.MigrateAsync();
+            var auditTime = DateTime.UtcNow.AddHours(-1);
+            db.AuditEvents.AddRange(
+                new AuditEvent { OccurredAt = auditTime, Category = "artifacts", Action = "update", Actor = "Admin Test", Target = "HV001", Outcome = "success" },
+                new AuditEvent { OccurredAt = auditTime.AddMinutes(5), Category = "artifacts", Action = "update", Actor = "Admin Test", Target = "HV001", Outcome = "success" },
+                new AuditEvent { OccurredAt = auditTime.AddMinutes(6), Category = "accounts", Action = "update", Actor = "Admin Test", Target = "HV001", Outcome = "success" });
+            await db.SaveChangesAsync();
+            var auditQuery = await new AuditEventsController(db).List(CancellationToken.None,
+                category: "artifacts", action: "update", actor: "admin test", target: "hv001", outcome: "success",
+                from: auditTime.AddMinutes(-1), to: auditTime.AddMinutes(10), page: 2, pageSize: 1);
+            var auditPage = ((OkObjectResult)auditQuery).Value as ResponseDto<PaginatedResponseDto<AuditEvent>>;
+            Check(auditPage?.Data is { TotalCount: 2, Page: 2 } auditResult &&
+                Math.Abs((auditResult.Items.Single().OccurredAt - auditTime).TotalMilliseconds) < 1,
+                "PostgreSQL audit query must filter, count and paginate newest first.");
             db.Museums.Add(new Museum { Name = "Unassigned city" });
             await db.SaveChangesAsync();
             await db.Database.MigrateAsync();

@@ -64,8 +64,11 @@ public class ArtifactContentService(
         var items = await repository.GetHistoryAsync(artifactId,
             string.IsNullOrWhiteSpace(languageCode) ? null : languageCode.Trim().ToLowerInvariant());
         var ordered = items
-            .OrderBy(v => v.Content.LanguageCode)
-            .ThenByDescending(v => v.VersionNo)
+            .GroupBy(v => v.Content.LanguageCode)
+            .OrderBy(group => group.Key)
+            .SelectMany(group => group.Where(v => v.Status != ContentStatuses.Archived)
+                .Concat(group.Where(v => v.Status == ContentStatuses.Archived).OrderByDescending(v => v.VersionNo).Take(1))
+                .OrderByDescending(v => v.VersionNo))
             .Select(Map)
             .ToList();
         return ResponseDto<List<ArtifactContentResponseDto>>.Success(ordered);

@@ -81,6 +81,8 @@ public class ArtifactContentRepository(ApplicationDbContext db) : IArtifactConte
             // Release the unique current-version slot before publishing the replacement.
             // Both saves are atomic, and the parent revision detects concurrent reviews.
             await db.SaveChangesAsync();
+            if (approve)
+                await db.PruneArtifactHistoryAsync(version.ArtifactContentId);
             version.Status = approve ? ContentStatuses.Published : ContentStatuses.Rejected;
             version.IsCurrent = approve;
             version.ReviewedBy = reviewerId;

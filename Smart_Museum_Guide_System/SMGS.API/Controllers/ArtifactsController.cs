@@ -92,7 +92,7 @@ public class ArtifactsController(
             await commerce.EnsureMuseumManagement(dto.MuseumId, UserId, IsAdmin);
         }
 
-        var response = await artifactService.CreateAsync(dto);
+        var response = await artifactService.CreateAsync(dto, UserId);
         return StatusCode(response.StatusCode, response);
     }
 

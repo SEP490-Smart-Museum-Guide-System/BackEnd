@@ -3,11 +3,12 @@ using SMGS.Application.DTOs.Auth.Request;
 using SMGS.Application.DTOs.Auth.Response;
 using SMGS.Application.DTOs.Common;
 using SMGS.Application.Interfaces;
+using SMGS.Domain.Constants;
 using SMGS.Domain.Interfaces;
 
 namespace SMGS.Application.Services;
 
-public class AuthService(IUserRepository userRepo, ITokenService tokenService) : IAuthService
+public class AuthService(IUserRepository userRepo, ITokenService tokenService, LoginAuditIdentity? audit = null) : IAuthService
 {
     public async Task<ResponseDto<TokenResponseDto>> RegisterAsync(RegisterRequestDto dto)
     {
@@ -31,15 +32,26 @@ public class AuthService(IUserRepository userRepo, ITokenService tokenService) :
             return ResponseDto<TokenResponseDto>.Fail("Email hoặc mật khẩu không hợp lệ.", 400);
 
         var user = await userRepo.FindByEmailAsync(dto.Email.Trim());
-        if (user is null || !await userRepo.CheckPasswordAsync(user.Id, dto.Password))
+        if (user is null)
             return ResponseDto<TokenResponseDto>.Fail("Email hoặc mật khẩu không đúng.", 401);
 
-        return ResponseDto<TokenResponseDto>.Success(await BuildTokenResponseAsync(user), "Đăng nhập thành công.");
+        var valid = await userRepo.CheckPasswordAsync(user.Id, dto.Password);
+        var roles = valid || audit != null ? await userRepo.GetRolesAsync(user.Id) : null;
+        if (audit != null && roles?.Contains(RoleNames.Admin) == true)
+        {
+            audit.UserId = user.Id;
+            audit.Email = user.Email;
+            audit.FullName = user.FullName;
+            audit.Roles = roles;
+        }
+        return valid
+            ? ResponseDto<TokenResponseDto>.Success(await BuildTokenResponseAsync(user, roles), "Đăng nhập thành công.")
+            : ResponseDto<TokenResponseDto>.Fail("Email hoặc mật khẩu không đúng.", 401);
     }
 
-    private async Task<TokenResponseDto> BuildTokenResponseAsync(UserAccountDto user)
+    private async Task<TokenResponseDto> BuildTokenResponseAsync(UserAccountDto user, IList<string>? roles = null)
     {
-        var roles = await userRepo.GetRolesAsync(user.Id);
+        roles ??= await userRepo.GetRolesAsync(user.Id);
         var (token, expiration) = tokenService.GenerateAccessToken(user.Id, user.Email, user.FullName, roles);
         return new TokenResponseDto
         {

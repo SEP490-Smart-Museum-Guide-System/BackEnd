@@ -112,9 +112,12 @@ internal static class DatabaseChecks
             var first = await artifactService.CreateAsync(new CreateArtifactRequestDto
             {
                 MuseumId = codeMuseum.Id, Name = "First", TopicIds = [topic.Id, topic.Id]
-            });
+            }, adminUser.Id);
             Check(first.StatusCode == 201 && first.Data?.Code == "HV001" &&
                 first.Data.Topics.Select(t => t.Id).SequenceEqual([topic.Id]), "Create must return the generated code and assigned topic.");
+            var savedArtifact = await db.Artifacts.AsNoTracking().SingleAsync(a => a.Id == first.Data!.Id);
+            Check(savedArtifact.CreatedBy == adminUser.Id && savedArtifact.CreatedAt.Kind == DateTimeKind.Utc,
+                "Artifact creation must persist the creator and UTC timestamp.");
 
             var invalidTopic = await artifactService.CreateAsync(new CreateArtifactRequestDto
             {
@@ -475,6 +478,35 @@ internal static class DatabaseChecks
             Check(await db.ContentNotificationEvents.CountAsync() == 0 && await db.Notifications.CountAsync() == notificationCount + 1,
                 "Retry must atomically save one notification and acknowledge its event.");
             Check(!await worker.DispatchOneAsync(default), "Acknowledged notification must not be delivered twice.");
+            await using var retentionDb = Open();
+            var retentionService = new ArtifactContentService(
+                new ArtifactContentRepository(retentionDb), new ArtifactRepository(retentionDb));
+            for (var i = 0; i < 3; i++)
+            {
+                var replacement = await retentionService.SubmitAsync(seededArtifact.Id, new SubmitArtifactContentRequestDto
+                {
+                    LanguageCode = "fr", Title = $"French version {i}", Description = "French narration"
+                }, staffId);
+                Check(replacement.StatusCode == 201, $"French replacement must submit: {replacement.Message}");
+                var approval = await retentionService.ReviewAsync(replacement.Data!.Id, new(), curatorUser.Id, true);
+                Check(approval.StatusCode == 200, "French replacement must publish.");
+            }
+
+            var history = (await retentionService.GetVersionHistoryAsync(seededArtifact.Id, "fr")).Data!;
+            var archived = history.Where(v => v.Status == ContentStatuses.Archived).ToList();
+            Check(archived.Count == 1 && archived[0].Title == "French version 1" &&
+                history.Single(v => v.IsCurrent).Title == "French version 2",
+                "Publishing must retain the current French version and only the immediately previous published version.");
+            var rescan = await artifactService.ScanAsync("SMGS-NGOCLU001");
+            Check(rescan.Data!.Contents.Single(v => v.LanguageCode == "fr").Title == "French version 2",
+                "A new QR scan must return the current published French version.");
+
+            Check(await retentionDb.ArtifactContentVersions.AnyAsync(v => v.ArtifactContentId == frContent.Id &&
+                v.Title == "French version 0" && retentionDb.ContentNotificationEvents.Any(e => e.VersionId == v.Id)),
+                "An expired version must remain while it has a pending notification.");
+            while (await worker.DispatchOneAsync(default)) { }
+            Check(await db.ArtifactContentVersions.CountAsync(v => v.ArtifactContentId == frContent.Id && v.Status == ContentStatuses.Archived) == 1,
+                "Archived versions must be pruned after their notifications are delivered.");
             Console.WriteLine("PASS WF-01 database regressions: audio publication/deletion, concurrent retry/review, history >100, transactional notification retry.");
             Console.WriteLine("PASS [CD-06A/B & CD-07]: Narration thủ công đa ngôn ngữ, phiên bản & duyệt, upload/list/delete Media, upload/replace/delete 3D & kết nối Viewer dữ liệu thật.");
         }
