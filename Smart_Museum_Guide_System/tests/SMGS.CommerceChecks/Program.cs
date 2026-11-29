@@ -34,13 +34,16 @@ Check(!Valid(new ProductRequest { Name = "Test", Price = 10, Kind = "subscriptio
 Check(!Valid(new RedeemKeyRequest { Key = "guess" }), "Reject short keys.");
 foreach (var name in new[] { nameof(CommerceController.ConfirmPayment), nameof(CommerceController.CreateResource),
     nameof(CommerceController.UpdateResource), nameof(CommerceController.CreateProduct), nameof(CommerceController.UpdateProduct),
-    nameof(CommerceController.Revenue), nameof(CommerceController.VisitReport), nameof(CommerceController.ManageOrder),
+    nameof(CommerceController.Revenue), nameof(CommerceController.RevenueOrders), nameof(CommerceController.VisitReport),
+    nameof(CommerceController.ReportRequests), nameof(CommerceController.ExportReport), nameof(CommerceController.ManageOrder),
     nameof(CommerceController.ManageAdmissionOffers), nameof(CommerceController.CreateAdmissionOffer),
     nameof(CommerceController.UpdateAdmissionOffer), nameof(CommerceController.InspectAdmission), nameof(CommerceController.CheckInAdmission) })
 {
     var auth = typeof(CommerceController).GetMethod(name)!.GetCustomAttribute<AuthorizeAttribute>();
     Check(auth?.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff, name + " requires museum managers.");
 }
+Check(typeof(CommerceController).GetMethod(nameof(CommerceController.GetRefunds))!.GetCustomAttribute<AuthorizeAttribute>()?.Roles == $"{RoleNames.Admin},{RoleNames.Staff},{RoleNames.MuseumStaff}", "GetRefunds requires Admin, Staff or MuseumStaff.");
+Check(typeof(CommerceController).GetMethod(nameof(CommerceController.ProcessRefund))!.GetCustomAttribute<AuthorizeAttribute>()?.Roles == $"{RoleNames.Admin},{RoleNames.Staff}", "ProcessRefund requires Admin or Staff.");
 foreach (var name in new[] { "Create", "Update", "Delete", "RegenerateQr" })
     Check(typeof(ArtifactsController).GetMethod(name)!.IsDefined(typeof(AuthorizeAttribute)) &&
         !typeof(ArtifactsController).GetMethod(name)!.IsDefined(typeof(AllowAnonymousAttribute)), "Artifact mutation cannot bypass premium configuration.");
@@ -202,15 +205,15 @@ try
     var otherMuseum = new Museum { Name = "Other museum" }; setup.Museums.Add(otherMuseum);
     await setup.SaveChangesAsync();
     var visitStart = DateTime.UtcNow.AddHours(-2);
-    var completedVisit = new Visit { VisitorId = owner, MuseumId = museum.Id, StartedAt = visitStart, Status = VisitStatus.Completed, CompletedAt = visitStart.AddHours(1) };
-    var activeVisit = new Visit { VisitorId = owner, MuseumId = museum.Id, StartedAt = visitStart.AddMinutes(5), Status = VisitStatus.InProgress };
+    var completedVisit = new Visit { VisitorId = owner, MuseumId = museum.Id, StartedAt = visitStart, Status = VisitStatus.Completed, CompletedAt = visitStart.AddHours(1), TourVersionId = 1 };
+    var activeVisit = new Visit { VisitorId = owner, MuseumId = museum.Id, StartedAt = visitStart.AddMinutes(5), Status = VisitStatus.InProgress, PersonalizedTourId = Guid.NewGuid() };
     var otherVisit = new Visit { VisitorId = stranger, MuseumId = otherMuseum.Id, StartedAt = visitStart, Status = VisitStatus.Completed, CompletedAt = visitStart.AddMinutes(40) };
     setup.Visits.AddRange(completedVisit, activeVisit, otherVisit); await setup.SaveChangesAsync();
     setup.Set<VisitItem>().AddRange(new VisitItem { VisitId = completedVisit.Id, ArtifactId = artifact.Id, LastVisitedAt = visitStart.AddMinutes(10) },
         new VisitItem { VisitId = activeVisit.Id, ArtifactId = artifact.Id, LastVisitedAt = visitStart.AddMinutes(15) });
     await setup.SaveChangesAsync();
     var visitReport = await Run(s => s.VisitReport(museum.Id, visitStart.AddMinutes(-1), visitStart.AddHours(3), staff, false));
-    Check(visitReport is { TotalVisits: 2, UniqueVisitors: 1, GuidedVisits: 0, CompletedVisits: 1, ArtifactViews: 2 }, "Visit report uses museum-scoped start-time cohort.");
+    Check(visitReport is { TotalVisits: 2, UniqueVisitors: 1, GuidedVisits: 2, CompletedVisits: 1, ArtifactViews: 2 }, "Visit report uses museum-scoped start-time cohort and counts TourVersionId/PersonalizedTourId.");
     Check(visitReport.PopularArtifacts.Single() is { ArtifactId: var popularId, VisitCount: 2 } && popularId == artifact.Id,
         "Popular artifact counts visit items in selected museum.");
     await Fails(async () => await Run(s => s.VisitReport(otherMuseum.Id, visitStart.AddMinutes(-1), visitStart.AddHours(3), staff, false)), 403);

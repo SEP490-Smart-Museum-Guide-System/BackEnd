@@ -1,11 +1,14 @@
+using System.Diagnostics;
 using System.Text.Json;
 using SMGS.Application.DTOs.Common;
 using SMGS.Application.DTOs.Guide;
+using SMGS.Application.DTOs.Monitoring;
 using SMGS.Application.Interfaces;
+using SMGS.Domain.Entities;
 
 namespace SMGS.Application.Services;
 
-public class StaffAiService(IStaffAiSource source, IStaffAiModel model) : IStaffAiService
+public class StaffAiService(IStaffAiSource source, IStaffAiModel model, IAiMonitoringService? monitoring = null) : IStaffAiService
 {
     public async Task<ResponseDto<StaffAiResult>> GenerateAsync(int artifactId, Guid user, bool admin, StaffAiRequest r, CancellationToken cancellationToken = default)
     {
@@ -24,15 +27,43 @@ public class StaffAiService(IStaffAiSource source, IStaffAiModel model) : IStaff
         if (text.Length < 20) return ResponseDto<StaffAiResult>.Fail("Cần nội dung đã xuất bản hoặc tư liệu nguồn ít nhất 20 ký tự. Ảnh và tên hiện vật chưa đủ để viết lịch sử.", 422);
         if (text.Length > 12000) return ResponseDto<StaffAiResult>.Fail("Tổng tư liệu đã xuất bản và tư liệu bổ sung vượt 12.000 ký tự. Hãy rút gọn phần tư liệu bổ sung hoặc cập nhật bản đã xuất bản.", 422);
         var used = saved with { Text = text };
+        var sw = Stopwatch.StartNew();
         try
         {
             var draft = await model.GenerateAsync(new(artifactId, saved.ArtifactName, text, r.Mode, r.Audience, r.Tone, r.Difficulty, r.ExcludeQuestions, r.LanguageCode, r.Count), cancellationToken);
             ValidateDraft(draft, r.Mode, r.Count);
+            if (monitoring is not null)
+                await monitoring.RecordEventAsync(new RecordAiEventRequest(
+                    AiServiceNames.StaffAi,
+                    r.Mode == "quiz" ? "GenerateQuiz" : "GenerateNarration",
+                    AiEventStatuses.Success,
+                    null,
+                    artifactId,
+                    user,
+                    (int)sw.ElapsedMilliseconds,
+                    r.Mode == "quiz"
+                        ? $"Tạo bộ {r.Count} câu hỏi quiz ({r.LanguageCode}) cho \"{saved.ArtifactName}\""
+                        : $"Tạo bản nháp thuyết minh ({r.LanguageCode}) cho \"{saved.ArtifactName}\""), cancellationToken);
             return ResponseDto<StaffAiResult>.Success(new(artifactId, r.Mode, r.LanguageCode, true, used, draft), "Đã tạo bản nháp AI. Cần kiểm tra và thẩm định trước khi xuất bản.");
         }
-        catch (GuideException e) { return ResponseDto<StaffAiResult>.Fail(e.Message, e.StatusCode); }
+        catch (GuideException e)
+        {
+            if (monitoring is not null)
+                await monitoring.RecordEventAsync(new RecordAiEventRequest(
+                    AiServiceNames.StaffAi, r.Mode, AiEventStatuses.Error, null, artifactId, user, (int)sw.ElapsedMilliseconds,
+                    $"Lỗi AI Studio ({r.Mode}) cho \"{saved.ArtifactName}\": {e.Message}", null, AutoCreateIncident: true,
+                    IncidentTitle: $"Lỗi AI Studio ({r.Mode}) tại {saved.ArtifactName}"), cancellationToken);
+            return ResponseDto<StaffAiResult>.Fail(e.Message, e.StatusCode);
+        }
         catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
-        { return ResponseDto<StaffAiResult>.Fail("Bản nháp AI không hợp lệ. Hãy kiểm tra tư liệu và tạo lại.", 502); }
+        {
+            if (monitoring is not null)
+                await monitoring.RecordEventAsync(new RecordAiEventRequest(
+                    AiServiceNames.StaffAi, r.Mode, AiEventStatuses.Error, null, artifactId, user, (int)sw.ElapsedMilliseconds,
+                    $"Bản nháp AI Studio ({r.Mode}) cho \"{saved.ArtifactName}\" sai định dạng JSON", e.Message, AutoCreateIncident: true,
+                    IncidentTitle: $"AI Studio trả định dạng sai tại {saved.ArtifactName}"), cancellationToken);
+            return ResponseDto<StaffAiResult>.Fail("Bản nháp AI không hợp lệ. Hãy kiểm tra tư liệu và tạo lại.", 502);
+        }
     }
 
     public static void ValidateDraft(JsonElement draft, string mode, int count = 1)

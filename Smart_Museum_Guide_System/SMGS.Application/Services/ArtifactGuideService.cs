@@ -1,14 +1,18 @@
+using System.Diagnostics;
 using SMGS.Application.DTOs.Common;
 using SMGS.Application.DTOs.Guide;
+using SMGS.Application.DTOs.Monitoring;
 using SMGS.Application.Interfaces;
 using SMGS.Domain.Constants;
+using SMGS.Domain.Entities;
 
 namespace SMGS.Application.Services;
 
 public class ArtifactGuideService(
     IArtifactContentService contents,
     IArtifactGuideModel model,
-    IGuideHistoryStore? historyStore = null) : IArtifactGuideService
+    IGuideHistoryStore? historyStore = null,
+    IAiMonitoringService? monitoring = null) : IArtifactGuideService
 {
     public const string InsufficientEvidence = "Nội dung đã xuất bản của hiện vật chưa có thông tin để trả lời câu hỏi này. Bạn có thể hỏi thêm nhân viên bảo tàng.";
 
@@ -37,6 +41,8 @@ public class ArtifactGuideService(
         // Fail explicitly instead of silently cutting facts out of an oversized source.
         if ((long)c.ArtifactName.Length + c.Title.Length + c.Description.Length + (c.NarrationText?.Length ?? 0) > 24000)
             return ResponseDto<GuideAnswer>.Fail("Nội dung hiện vật quá dài để hỏi đáp lúc này. Vui lòng xem bản thuyết minh.", 422);
+        var sw = Stopwatch.StartNew();
+        var trimmedQuestion = request.Question.Trim();
         try
         {
             IReadOnlyList<GuideTurn> effectiveHistory = request.History;
@@ -45,11 +51,17 @@ public class ArtifactGuideService(
                 effectiveHistory = await historyStore.GetRecentTurnsAsync(userId, artifactId, 4, cancellationToken);
             }
 
-            var trimmedQuestion = request.Question.Trim();
             var answer = await model.AnswerAsync(new(artifactId, c.ArtifactName, c.Title, c.Description, c.NarrationText ?? ""),
                 trimmedQuestion, effectiveHistory, cancellationToken);
             if (answer.Supported && (string.IsNullOrWhiteSpace(answer.Answer) || answer.Answer.Length > 4000))
+            {
+                if (monitoring is not null)
+                    await monitoring.RecordEventAsync(new RecordAiEventRequest(
+                        AiServiceNames.Chatbot, "Ask", AiEventStatuses.Error, c.MuseumId, artifactId, userId, (int)sw.ElapsedMilliseconds,
+                        $"Chatbot trả về phản hồi không hợp lệ cho \"{c.ArtifactName}\"", trimmedQuestion, AutoCreateIncident: true,
+                        IncidentTitle: $"Chatbot lỗi định dạng tại hiện vật {c.ArtifactName}"), cancellationToken);
                 return ResponseDto<GuideAnswer>.Fail("Trợ lý trả về nội dung không hợp lệ. Vui lòng thử lại.", 502);
+            }
 
             var finalAnswerText = answer.Supported ? answer.Answer.Trim() : InsufficientEvidence;
             var source = new GuideSource(c.Id, c.VersionNo, c.Title, c.LanguageCode);
@@ -67,11 +79,38 @@ public class ArtifactGuideService(
                     cancellationToken);
             }
 
+            if (monitoring is not null)
+            {
+                await monitoring.RecordEventAsync(new RecordAiEventRequest(
+                    AiServiceNames.Chatbot,
+                    "Ask",
+                    answer.Supported ? AiEventStatuses.Success : AiEventStatuses.Fallback,
+                    c.MuseumId,
+                    artifactId,
+                    userId,
+                    (int)sw.ElapsedMilliseconds,
+                    answer.Supported
+                        ? $"Giải đáp câu hỏi về \"{c.ArtifactName}\" ({c.LanguageCode})"
+                        : $"Chưa có nguồn trả lời cho \"{c.ArtifactName}\": {trimmedQuestion}",
+                    $"Câu hỏi: {trimmedQuestion}",
+                    AutoCreateIncident: !answer.Supported,
+                    IncidentTitle: !answer.Supported ? $"Câu hỏi AI chưa có tài liệu: {c.ArtifactName}" : null,
+                    IncidentSeverity: IncidentSeverities.Medium), cancellationToken);
+            }
+
             // Source identity is built from authorized DB content, never a model-invented link or ID.
             return ResponseDto<GuideAnswer>.Success(new(artifactId,
                 finalAnswerText, answer.Supported,
                 answer.Supported ? [source] : []));
         }
-        catch (GuideException e) { return ResponseDto<GuideAnswer>.Fail(e.Message, e.StatusCode); }
+        catch (GuideException e)
+        {
+            if (monitoring is not null)
+                await monitoring.RecordEventAsync(new RecordAiEventRequest(
+                    AiServiceNames.Chatbot, "Ask", AiEventStatuses.Error, c.MuseumId, artifactId, userId, (int)sw.ElapsedMilliseconds,
+                    $"Lỗi Chatbot tại \"{c.ArtifactName}\": {e.Message}", trimmedQuestion, AutoCreateIncident: true,
+                    IncidentTitle: $"Sự cố dịch vụ Chatbot ({e.StatusCode})"), cancellationToken);
+            return ResponseDto<GuideAnswer>.Fail(e.Message, e.StatusCode);
+        }
     }
 }

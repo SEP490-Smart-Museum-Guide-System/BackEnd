@@ -87,22 +87,36 @@ internal static class GuideAndDashboardDbChecks
         var historyService = new GuideHistoryService(db);
         var source17 = new GuideSource(91, 2, "Trống đồng Ngọc Lũ", "vi");
 
-        // Seed an expired message (> 24 hours ago) to verify 24h TTL auto-purge
-        db.GuideChatMessages.Add(new GuideChatMessage
-        {
-            UserId = visitorId,
-            ArtifactId = 17,
-            MuseumId = 1,
-            Question = "Câu hỏi từ hôm qua (>24h)",
-            Answer = "Câu trả lời đã hết hạn 24h",
-            Supported = true,
-            LanguageCode = "vi",
-            CreatedAt = DateTime.UtcNow.AddHours(-25)
-        });
+        // Seed an expired message (> 24 hours ago) to verify 24h TTL auto-purge for supported messages,
+        // while unsupported messages (Supported = false) are preserved for F15 AI monitoring.
+        db.GuideChatMessages.AddRange(
+            new GuideChatMessage
+            {
+                UserId = visitorId,
+                ArtifactId = 17,
+                MuseumId = 1,
+                Question = "Câu hỏi từ hôm qua (>24h)",
+                Answer = "Câu trả lời đã hết hạn 24h",
+                Supported = true,
+                LanguageCode = "vi",
+                CreatedAt = DateTime.UtcNow.AddHours(-25)
+            },
+            new GuideChatMessage
+            {
+                UserId = visitorId,
+                ArtifactId = 17,
+                MuseumId = 1,
+                Question = "Câu hỏi chưa có nguồn từ hôm qua (>24h)",
+                Answer = "Chưa có nguồn tài liệu.",
+                Supported = false,
+                LanguageCode = "vi",
+                CreatedAt = DateTime.UtcNow.AddHours(-25)
+            });
         await db.SaveChangesAsync();
 
         await historyService.RecordExchangeAsync(visitorId, 17, 1, "Trống đồng có hoa văn gì?", "Hoa văn mặt trời và chim Lạc.", true, source17);
-        Check(!await db.GuideChatMessages.AnyAsync(m => m.Question.Contains(">24h")), "Expired >24h chat messages are automatically purged.");
+        Check(!await db.GuideChatMessages.AnyAsync(m => m.Question == "Câu hỏi từ hôm qua (>24h)"), "Expired >24h supported chat messages are automatically purged.");
+        Check(await db.GuideChatMessages.AnyAsync(m => m.Question == "Câu hỏi chưa có nguồn từ hôm qua (>24h)"), "Expired >24h unsupported chat messages are preserved for AI monitoring.");
         await historyService.RecordExchangeAsync(visitorId, 17, 1, "Tìm thấy ở đâu?", "Tại Hà Nam.", true, source17);
         await historyService.RecordExchangeAsync(visitorId, 20, 2, "Giá bán bao nhiêu?", "Chưa có thông tin.", false, null);
 
@@ -120,11 +134,11 @@ internal static class GuideAndDashboardDbChecks
         Check(feed.StatusCode == 200 && feed.Data?.TotalCount == 3, "GetMyMessagesFeedAsync returns full cross-artifact stream.");
 
         var staffLogs = await historyService.GetLogsAsync(null, null, false, 1, 20, staffId, true);
-        Check(staffLogs.StatusCode == 200 && staffLogs.Data?.TotalCount == 1 && staffLogs.Data.Items[0].ArtifactId == 20,
-            "System Staff filters unsupported AI answers.");
+        Check(staffLogs.StatusCode == 200 && staffLogs.Data?.TotalCount == 2 && staffLogs.Data.Items[0].ArtifactId == 20,
+            "System Staff filters unsupported AI answers including preserved >24h entries.");
 
         var ms1Logs = await historyService.GetLogsAsync(null, null, null, 1, 20, museumStaff1Id, false);
-        Check(ms1Logs.StatusCode == 200 && ms1Logs.Data?.TotalCount == 2 && ms1Logs.Data.Items.All(x => x.MuseumId == 1),
+        Check(ms1Logs.StatusCode == 200 && ms1Logs.Data?.TotalCount == 3 && ms1Logs.Data.Items.All(x => x.MuseumId == 1),
             "Assigned Museum Staff sees only their museum chatbot logs.");
 
         var ms2Logs = await historyService.GetLogsAsync(null, null, null, 1, 20, museumStaff2Id, false);
@@ -213,7 +227,7 @@ internal static class GuideAndDashboardDbChecks
             && adminDash.Data.Commerce.TotalPaidOrders == 1
             && adminDash.Data.Commerce.ActivePassesCount == 1
             && adminDash.Data.Commerce.RevenueByCurrency.Single().NetRevenue == 150000m
-            && adminDash.Data.Engagement.TotalChatbotQuestions == 3
+            && adminDash.Data.Engagement.TotalChatbotQuestions == 4
             && adminDash.Data.Engagement.SupportedChatbotAnswers == 2
             && adminDash.Data.Engagement.QrRecognitions == 1
             && adminDash.Data.Engagement.ImageRecognitions == 1
@@ -225,8 +239,8 @@ internal static class GuideAndDashboardDbChecks
             && staffDash.Data!.Complaints.NewComplaints == 1
             && staffDash.Data.Complaints.UnassignedComplaints == 1
             && staffDash.Data.PaymentReconciliation.FailedPaymentAttemptsCount == 1
-            && staffDash.Data.AiAndRecognitionQuality.UnsupportedChatbotAnswers == 1
-            && staffDash.Data.AiAndRecognitionQuality.RecentUnsupportedQuestions.Count == 1,
+            && staffDash.Data.AiAndRecognitionQuality.UnsupportedChatbotAnswers == 2
+            && staffDash.Data.AiAndRecognitionQuality.RecentUnsupportedQuestions.Count == 2,
             "System Staff dashboard reports complaint queue, payment failures and unsupported AI questions.");
 
         var museumDashForbidden = await dashboardService.GetMuseumDashboardAsync(1, museumStaff2Id, false);
@@ -244,7 +258,114 @@ internal static class GuideAndDashboardDbChecks
             "Assigned museum staff receives complete museum dashboard metrics.");
 
         var cleared = await historyService.ClearArtifactHistoryAsync(17, visitorId);
-        Check(cleared.StatusCode == 200 && cleared.Data == 2, "ClearArtifactHistory removes saved exchanges for artifact.");
-        Console.WriteLine("PASS: GuideHistoryService and DashboardService EF InMemory checks.");
+        Check(cleared.StatusCode == 200 && cleared.Data == 3, "ClearArtifactHistory removes saved exchanges for artifact.");
+
+        // ComplaintStatusHistory & Staff Refund checks (WF-05)
+        var complaintRepo = new SMGS.Infrastructure.Repositories.ComplaintRepository(db);
+        var complaintSvc = new SMGS.Application.Services.ComplaintService(complaintRepo);
+        var createdComplaint = await complaintSvc.CreateAsync(visitorId, new() { Subject = "Yêu cầu hoàn tiền", Body = "Đơn bị lỗi" });
+        Check(createdComplaint.StatusCode == 201 && createdComplaint.Data!.StatusHistories.Count == 1, "Create complaint records initial status history.");
+        var assignedComplaint = await complaintSvc.AssignToMeAsync(createdComplaint.Data.Id, staffId);
+        Check(assignedComplaint.StatusCode == 200 && assignedComplaint.Data!.StatusHistories.Count == 2, "Assign complaint records transition history.");
+
+        var commerceSvc = new CommerceService(db);
+        var refundableOrder = new PurchaseOrder
+        {
+            Id = Guid.NewGuid(),
+            BuyerId = visitorId,
+            MuseumId = museum1.Id,
+            ProductId = 1,
+            ProductName = "Vé tham quan thử nghiệm",
+            ProductKind = "digital",
+            Amount = 200000m,
+            Currency = "VND",
+            Seats = 1,
+            ValidityHours = 24,
+            VisitDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(5)),
+            Status = "paid",
+            CreatedAt = DateTime.UtcNow.AddHours(-1),
+            PaidAt = DateTime.UtcNow.AddHours(-1),
+            ExpiresAt = DateTime.UtcNow.AddHours(23)
+        };
+        db.PurchaseOrders.Add(refundableOrder);
+        await db.SaveChangesAsync();
+
+        var ms2ForbiddenRefunds = false;
+        try { await commerceSvc.GetRefundList(museum1.Id, null, null, "all", 1, 20, museumStaff2Id, false); }
+        catch (SMGS.Application.DTOs.Commerce.CommerceException ex) when (ex.StatusCode == 403) { ms2ForbiddenRefunds = true; }
+        Check(ms2ForbiddenRefunds, "Unassigned museum staff denied GetRefundList for another museum (N03).");
+
+        var refundExec = await commerceSvc.ProcessRefund(refundableOrder.Id, staffId, new()
+        {
+            Approved = true,
+            OverridePercentage = 50,
+            Reason = "Hỗ trợ khách hoàn 50%",
+            ComplaintId = createdComplaint.Data.Id
+        });
+        Check(refundExec.Approved && refundExec.RefundedAmount == 100000m && refundExec.WalletBalance == 100000m,
+            "Staff refund credits wallet and updates RefundedAmount.");
+
+        var updatedComplaintAfterRefund = await complaintSvc.GetByIdAsync(createdComplaint.Data.Id);
+        Check(updatedComplaintAfterRefund.Data!.Status == ComplaintStatus.Resolved && updatedComplaintAfterRefund.Data.StatusHistories.Count == 3,
+            "Linked complaint resolved with auditable status history.");
+
+        var refundList = await commerceSvc.GetRefundList(museum1.Id, null, null, "refunded", 1, 20, museumStaff1Id, false);
+        Check(refundList.TotalCount == 1 && refundList.Items[0].RefundedAmount == 100000m,
+            "Assigned museum staff can inspect museum-scoped refunds.");
+
+        // AI Monitoring & OperationalIncident checks (WF-05 F15 + N03)
+        var monitoringSvc = new AiMonitoringService(db);
+        await monitoringSvc.RecordEventAsync(new SMGS.Application.DTOs.Monitoring.RecordAiEventRequest(
+            AiServiceNames.Vision, "Recognize", AiEventStatuses.Success, museum1.Id, artifact17.Id, visitorId, 145,
+            "Nhận diện thành công Trống đồng Ngọc Lũ"));
+        await monitoringSvc.RecordEventAsync(new SMGS.Application.DTOs.Monitoring.RecordAiEventRequest(
+            AiServiceNames.Chatbot, "Ask", AiEventStatuses.Fallback, museum1.Id, artifact17.Id, visitorId, 320,
+            "Chưa có nguồn cho câu hỏi về giá bán", "Giá bán?", AutoCreateIncident: true,
+            IncidentTitle: "Câu hỏi AI chưa có tài liệu: Trống đồng Ngọc Lũ"));
+
+        var ms1Events = await monitoringSvc.GetEventsAsync(null, null, museum1.Id, 1, 20, museumStaff1Id, false);
+        Check(ms1Events.StatusCode == 200 && ms1Events.Data!.TotalCount == 2, "Assigned museum staff sees AI events for museum 1.");
+        var ms2Events = await monitoringSvc.GetEventsAsync(null, null, museum1.Id, 1, 20, museumStaff2Id, false);
+        Check(ms2Events.StatusCode == 403, "Unassigned museum staff denied AI events for museum 1 (N03).");
+
+        var incidentsPage = await monitoringSvc.GetIncidentsAsync(IncidentStatuses.Open, null, null, 1, 20, staffId, true);
+        Check(incidentsPage.StatusCode == 200 && incidentsPage.Data!.TotalCount == 1 && incidentsPage.Data.Items[0].StatusHistories.Count == 1,
+            "Auto-created incident starts Open with initial status history.");
+        var incId = incidentsPage.Data.Items[0].Id;
+        var invRes = await monitoringSvc.UpdateIncidentStatusAsync(incId, new() { Status = IncidentStatuses.Investigating, Note = "Đang kiểm tra nguồn" }, staffId);
+        Check(invRes.StatusCode == 200 && invRes.Data!.Status == IncidentStatuses.Investigating && invRes.Data.StatusHistories.Count == 2,
+            "Incident transitions Open -> Investigating with history.");
+        var resInc = await monitoringSvc.UpdateIncidentStatusAsync(incId, new() { Status = IncidentStatuses.Resolved, Note = "Đã bổ sung tài liệu" }, staffId);
+        Check(resInc.StatusCode == 200 && resInc.Data!.Status == IncidentStatuses.Resolved && resInc.Data.StatusHistories.Count == 3,
+            "Incident transitions Investigating -> Resolved with history.");
+
+        // F13/F14 Revenue Gross/Refund/Net, Order Trace, VisitReport filter & ReportRequest Export (WF-05)
+        var revFrom = DateTime.UtcNow.AddDays(-1);
+        var revTo = DateTime.UtcNow.AddDays(1);
+        var revSummary = await commerceSvc.Revenue(museum1.Id, revFrom, revTo, museumStaff1Id, false);
+        var vndRev = revSummary.Single(r => r.Currency == "VND");
+        Check(vndRev.GrossRevenue == 350000m && vndRev.RefundedAmount == 100000m && vndRev.NetRevenue == 250000m && vndRev.PaidOrders == 2,
+            "Revenue report splits Gross, Refunded and Net accurately.");
+
+        var revOrders = await commerceSvc.RevenueOrders(museum1.Id, revFrom, revTo, "VND", 1, 20, museumStaff1Id, false);
+        Check(revOrders.TotalCount == 2 && revOrders.Items.Sum(x => x.NetAmount) == vndRev.NetRevenue,
+            "Revenue source orders trace 100% to NetRevenue.");
+
+        var visitFiltered = await commerceSvc.VisitReport(museum1.Id, revFrom, revTo, museumStaff1Id, false, null, VisitStatus.Completed);
+        Check(visitFiltered.CompletedVisits == 1 && visitFiltered.TotalVisits == 1,
+            "VisitReport supports status filtering.");
+
+        var exportCsv = await commerceSvc.ExportReport(museum1.Id, new() { ReportType = "revenue", Format = "csv", From = revFrom, To = revTo }, museumStaff1Id, false);
+        Check(exportCsv.Request.Status == ReportRequestStatuses.Ready && exportCsv.Content.Length > 10,
+            "ReportRequest transitions Requested -> Ready with CSV bytes.");
+
+        var exportFailed = false;
+        try { await commerceSvc.ExportReport(museum1.Id, new() { ReportType = "revenue", Format = "csv", From = revTo, To = revFrom }, museumStaff1Id, false); }
+        catch (SMGS.Application.DTOs.Commerce.CommerceException) { exportFailed = true; }
+        var reqList = await commerceSvc.GetReportRequests(museum1.Id, museumStaff1Id, false);
+        Check(exportFailed && reqList.Any(r => r.Status == ReportRequestStatuses.Failed) && reqList.Any(r => r.Status == ReportRequestStatuses.Ready),
+            "Invalid ReportRequest transitions Requested -> Failed and persists request history.");
+
+        Console.WriteLine("PASS: GuideHistoryService, DashboardService, ComplaintStatusHistory, Staff Refund, AiMonitoring and ReportExport EF InMemory checks.");
     }
 }

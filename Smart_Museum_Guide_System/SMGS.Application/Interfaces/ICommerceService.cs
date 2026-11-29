@@ -1,4 +1,5 @@
 using SMGS.Application.DTOs.Commerce;
+using SMGS.Application.DTOs.Common;
 using SMGS.Domain.Entities;
 
 namespace SMGS.Application.Interfaces;
@@ -35,7 +36,12 @@ public interface ICommerceService
     Task<ManagedOrderResponse> ManageOrder(Guid orderId, Guid staff, bool admin);
     Task<PurchaseInvoice> Invoice(Guid orderId, Guid buyer);
     Task<IReadOnlyList<RevenueResponse>> Revenue(int museumId, DateTime from, DateTime to, Guid staff, bool admin);
-    Task<VisitReportResponse> VisitReport(int museumId, DateTime from, DateTime to, Guid staff, bool admin);
+    Task<PaginatedResponseDto<RevenueSourceOrderDto>> RevenueOrders(int museumId, DateTime from, DateTime to, string? currency, int page, int pageSize, Guid staff, bool admin);
+    Task<VisitReportResponse> VisitReport(int museumId, DateTime from, DateTime to, Guid staff, bool admin, int? tourId = null, string? visitStatus = null);
+    Task<ExportReportResult> ExportReport(int museumId, ExportReportRequest request, Guid staff, bool admin);
+    Task<IReadOnlyList<ReportRequestDto>> GetReportRequests(int museumId, Guid staff, bool admin);
     Task<AccessResponse> Access(int resourceId, Guid? user);
     Task<bool> CanReadArtifact(int artifactId, Guid? user);
+    Task<PaginatedResponseDto<RefundListItemDto>> GetRefundList(int? museumId, DateTime? fromUtc, DateTime? toUtc, string? scope, int page, int pageSize, Guid staff, bool isPrivileged);
+    Task<RefundExecutionResponse> ProcessRefund(Guid orderId, Guid staffId, ProcessRefundRequest request);
 }

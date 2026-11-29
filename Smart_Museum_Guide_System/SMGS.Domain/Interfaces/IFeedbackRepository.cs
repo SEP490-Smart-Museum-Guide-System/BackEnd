@@ -47,4 +47,8 @@ public interface IComplaintRepository
 
     Task<Complaint> CreateAsync(Complaint complaint);
     Task UpdateAsync(Complaint complaint);
+    Task AddStatusHistoryAsync(ComplaintStatusHistory history);
+
+    Task<IReadOnlyDictionary<Guid, string>> GetUserNamesAsync(IEnumerable<Guid> userIds) =>
+        Task.FromResult<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>());
 }

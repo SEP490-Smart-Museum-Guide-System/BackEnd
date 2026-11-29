@@ -56,7 +56,57 @@ public record OrderResponse(Guid Id, int MuseumId, string ProductName, string Pr
     public decimal VoucherDiscount { get; init; }
 }
 public record GroupKeyResponse(string Key, int RemainingClaims);
-public record RevenueResponse(string Currency, int PaidOrders, decimal Revenue, int FailedAttempts);
+public record RevenueResponse(string Currency, int PaidOrders, decimal Revenue, int FailedAttempts)
+{
+    public decimal GrossRevenue { get; init; } = Revenue;
+    public decimal RefundedAmount { get; init; }
+    public decimal NetRevenue { get; init; } = Revenue;
+}
+public record RevenueSourceOrderDto(
+    Guid OrderId,
+    string BuyerName,
+    string ProductName,
+    string ProductKind,
+    decimal Amount,
+    decimal RefundedAmount,
+    decimal NetAmount,
+    string Currency,
+    string Status,
+    DateTime CreatedAt,
+    DateTime? PaidAt,
+    DateTime? CancelledAt);
+
+public class ExportReportRequest
+{
+    [Required, RegularExpression("^(revenue|visits)$")]
+    public string ReportType { get; set; } = "revenue";
+
+    [Required, RegularExpression("^csv$")]
+    public string Format { get; set; } = "csv";
+
+    public DateTime From { get; set; }
+    public DateTime To { get; set; }
+    public int? TourId { get; set; }
+    public string? VisitStatus { get; set; }
+}
+
+public record ReportRequestDto(
+    Guid Id,
+    int MuseumId,
+    string ReportType,
+    string Format,
+    DateTime FromUtc,
+    DateTime ToUtc,
+    string Status,
+    string? ErrorMessage,
+    DateTime CreatedAt,
+    DateTime? CompletedAt);
+
+public record ExportReportResult(
+    ReportRequestDto Request,
+    string FileName,
+    string ContentType,
+    byte[] Content);
 public record PopularArtifactResponse(int ArtifactId, string ArtifactName, int VisitCount);
 public record VisitReportResponse(int TotalVisits, int UniqueVisitors, int GuidedVisits, int CompletedVisits,
     int ArtifactViews, IReadOnlyList<PopularArtifactResponse> PopularArtifacts);
@@ -69,6 +119,46 @@ public record PaymentAttemptResponse(Guid Id, string Status, string? Reference, 
 public record WalletBalance(string Currency, decimal Balance);
 public record WalletResponse(IReadOnlyList<WalletBalance> Balances, IReadOnlyList<WalletTransaction> Transactions);
 public record CancellationResponse(Guid OrderId, string Status, decimal RefundAmount, decimal WalletBalance, string Message);
+
+public class ProcessRefundRequest
+{
+    public bool Approved { get; set; }
+
+    [Range(0, 100)]
+    public decimal? OverridePercentage { get; set; }
+
+    [Required, StringLength(1000, MinimumLength = 3)]
+    public string Reason { get; set; } = string.Empty;
+
+    public int? ComplaintId { get; set; }
+}
+
+public record RefundExecutionResponse(
+    Guid OrderId,
+    bool Approved,
+    decimal RefundedAmount,
+    string Currency,
+    string Status,
+    decimal WalletBalance,
+    string Message,
+    DateTime ProcessedAt);
+
+public record RefundListItemDto(
+    Guid OrderId,
+    int MuseumId,
+    string MuseumName,
+    string ProductName,
+    string ProductKind,
+    string BuyerName,
+    DateOnly VisitDate,
+    decimal OriginalAmount,
+    decimal RefundedAmount,
+    string Currency,
+    string Status,
+    DateTime CreatedAt,
+    DateTime? PaidAt,
+    DateTime? CancelledAt,
+    string? LatestReason);
 
 public class CommerceException(string message, int statusCode = 400) : Exception(message)
 {

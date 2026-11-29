@@ -28,6 +28,7 @@ public static class NotificationTypes
     public const string FeedbackResponded = "FEEDBACK_RESPONDED";
     public const string ComplaintCreated = "COMPLAINT_CREATED";
     public const string ComplaintStatusUpdated = "COMPLAINT_STATUS_UPDATED";
+    public const string RefundProcessed = "REFUND_PROCESSED";
 }
 
 public static class NotificationReferenceTypes

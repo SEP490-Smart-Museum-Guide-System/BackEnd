@@ -148,7 +148,10 @@ public static class DependencyInjection
         services.AddScoped<IFeedbackService, FeedbackService>();
         services.AddScoped<IComplaintService, ComplaintService>();
         services.AddSignalR();
-        services.AddSingleton<INotificationRealtimeDispatcher, SignalRNotificationDispatcher>();
+        services.AddSingleton<SignalRNotificationDispatcher>();
+        services.AddSingleton<INotificationRealtimeDispatcher>(sp => sp.GetRequiredService<SignalRNotificationDispatcher>());
+        services.AddSingleton<IAiMonitoringRealtimeDispatcher>(sp => sp.GetRequiredService<SignalRNotificationDispatcher>());
+        services.AddScoped<IAiMonitoringService, AiMonitoringService>();
         services.AddScoped<NotificationService>();
         services.AddScoped<INotificationService>(sp => sp.GetRequiredService<NotificationService>());
         services.AddScoped<INotificationPublisher>(sp => sp.GetRequiredService<NotificationService>());

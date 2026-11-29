@@ -39,6 +39,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<VisitFeedback> VisitFeedbacks => Set<VisitFeedback>();
     public DbSet<StaffResponse> StaffResponses => Set<StaffResponse>();
     public DbSet<Complaint> Complaints => Set<Complaint>();
+    public DbSet<ComplaintStatusHistory> ComplaintStatusHistories => Set<ComplaintStatusHistory>();
     public DbSet<Building> Buildings => Set<Building>();
     public DbSet<StaffAssignment> StaffAssignments => Set<StaffAssignment>();
     public DbSet<PersonalizedTour> PersonalizedTours => Set<PersonalizedTour>();
@@ -48,6 +49,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<MapEdge> MapEdges => Set<MapEdge>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<GuideChatMessage> GuideChatMessages => Set<GuideChatMessage>();
+    public DbSet<AiExecutionEvent> AiExecutionEvents => Set<AiExecutionEvent>();
+    public DbSet<OperationalIncident> OperationalIncidents => Set<OperationalIncident>();
+    public DbSet<IncidentStatusHistory> IncidentStatusHistories => Set<IncidentStatusHistory>();
+    public DbSet<ReportRequest> ReportRequests => Set<ReportRequest>();
 
     public async Task<T> WriteMuseumCategoriesAsync<T>(Func<Task<T>> write, CancellationToken token = default)
     {
@@ -391,6 +396,23 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.AssignedTo).OnDelete(DeleteBehavior.Restrict);
         });
 
+        // ComplaintStatusHistory
+        builder.Entity<ComplaintStatusHistory>(entity =>
+        {
+            entity.ToTable("complaint_status_histories");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).UseIdentityAlwaysColumn();
+            entity.Property(e => e.FromStatus).HasMaxLength(20);
+            entity.Property(e => e.ToStatus).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Note).HasMaxLength(2000);
+            entity.Property(e => e.ChangedAt).HasColumnType("timestamptz");
+            entity.HasIndex(e => new { e.ComplaintId, e.ChangedAt });
+            entity.HasOne(e => e.Complaint)
+                .WithMany(c => c.StatusHistories)
+                .HasForeignKey(e => e.ComplaintId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
         // Notification
         builder.Entity<Notification>(entity =>
         {
@@ -428,6 +450,75 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<Artifact>().WithMany().HasForeignKey(e => e.ArtifactId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<Museum>().WithMany().HasForeignKey(e => e.MuseumId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // AiExecutionEvent
+        builder.Entity<AiExecutionEvent>(entity =>
+        {
+            entity.ToTable("ai_execution_events");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).UseIdentityAlwaysColumn();
+            entity.Property(e => e.Service).IsRequired().HasMaxLength(40);
+            entity.Property(e => e.Action).IsRequired().HasMaxLength(80);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Summary).IsRequired().HasMaxLength(500);
+            entity.Property(e => e.Detail).HasMaxLength(2000);
+            entity.Property(e => e.CreatedAt).HasColumnType("timestamptz");
+            entity.HasIndex(e => new { e.CreatedAt, e.Service, e.Status });
+            entity.HasIndex(e => new { e.MuseumId, e.CreatedAt });
+        });
+
+        // OperationalIncident
+        builder.Entity<OperationalIncident>(entity =>
+        {
+            entity.ToTable("operational_incidents");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).UseIdentityAlwaysColumn();
+            entity.Property(e => e.Category).IsRequired().HasMaxLength(40);
+            entity.Property(e => e.Severity).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(20).HasDefaultValue(IncidentStatuses.Open);
+            entity.Property(e => e.Title).IsRequired().HasMaxLength(300);
+            entity.Property(e => e.Description).IsRequired().HasMaxLength(4000);
+            entity.Property(e => e.ResolutionNote).HasMaxLength(2000);
+            entity.Property(e => e.CreatedAt).HasColumnType("timestamptz");
+            entity.Property(e => e.UpdatedAt).HasColumnType("timestamptz");
+            entity.Property(e => e.ResolvedAt).HasColumnType("timestamptz");
+            entity.HasIndex(e => new { e.Status, e.CreatedAt });
+            entity.HasIndex(e => new { e.MuseumId, e.Status });
+        });
+
+        // IncidentStatusHistory
+        builder.Entity<IncidentStatusHistory>(entity =>
+        {
+            entity.ToTable("incident_status_histories");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).UseIdentityAlwaysColumn();
+            entity.Property(e => e.FromStatus).HasMaxLength(20);
+            entity.Property(e => e.ToStatus).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Note).HasMaxLength(2000);
+            entity.Property(e => e.ChangedAt).HasColumnType("timestamptz");
+            entity.HasIndex(e => new { e.IncidentId, e.ChangedAt });
+            entity.HasOne(e => e.Incident)
+                .WithMany(i => i.StatusHistories)
+                .HasForeignKey(e => e.IncidentId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ReportRequest
+        builder.Entity<ReportRequest>(entity =>
+        {
+            entity.ToTable("report_requests");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.ReportType).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.Format).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.FiltersJson).HasMaxLength(1000);
+            entity.Property(e => e.Status).IsRequired().HasMaxLength(20).HasDefaultValue(ReportRequestStatuses.Requested);
+            entity.Property(e => e.ErrorMessage).HasMaxLength(1000);
+            entity.Property(e => e.FromUtc).HasColumnType("timestamptz");
+            entity.Property(e => e.ToUtc).HasColumnType("timestamptz");
+            entity.Property(e => e.CreatedAt).HasColumnType("timestamptz");
+            entity.Property(e => e.CompletedAt).HasColumnType("timestamptz");
+            entity.HasIndex(e => new { e.MuseumId, e.CreatedAt });
         });
     }
 }

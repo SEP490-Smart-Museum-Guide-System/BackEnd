@@ -152,9 +152,47 @@ public class CommerceController(ICommerceService service) : ControllerBase
     public async Task<IActionResult> Revenue(int museumId, DateTime from, DateTime to) =>
         Result(await service.Revenue(museumId, from, to, UserId, Admin));
 
+    [Authorize(Roles = Managers), HttpGet("museums/{museumId:int}/revenue/orders")]
+    public async Task<IActionResult> RevenueOrders(int museumId, DateTime from, DateTime to,
+        [FromQuery] string? currency = null, [FromQuery] int page = 1, [FromQuery] int pageSize = 20) =>
+        Result(await service.RevenueOrders(museumId, from, to, currency, page, pageSize, UserId, Admin));
+
     [Authorize(Roles = Managers), HttpGet("museums/{museumId:int}/visits/report")]
-    public async Task<IActionResult> VisitReport(int museumId, DateTime from, DateTime to) =>
-        Result(await service.VisitReport(museumId, from, to, UserId, Admin));
+    public async Task<IActionResult> VisitReport(int museumId, DateTime from, DateTime to,
+        [FromQuery] int? tourId = null, [FromQuery] string? status = null) =>
+        Result(await service.VisitReport(museumId, from, to, UserId, Admin, tourId, status));
+
+    [Authorize(Roles = Managers), HttpGet("museums/{museumId:int}/reports/requests")]
+    public async Task<IActionResult> ReportRequests(int museumId) =>
+        Result(await service.GetReportRequests(museumId, UserId, Admin));
+
+    [Authorize(Roles = Managers), HttpPost("museums/{museumId:int}/reports/export")]
+    public async Task<IActionResult> ExportReport(int museumId, [FromBody] ExportReportRequest request)
+    {
+        var export = await service.ExportReport(museumId, request, UserId, Admin);
+        Response.Headers["X-Report-Request-Id"] = export.Request.Id.ToString();
+        Response.Headers["X-Report-Request-Status"] = export.Request.Status;
+        return File(export.Content, export.ContentType, export.FileName);
+    }
+
+    [Authorize(Roles = $"{RoleNames.Admin},{RoleNames.Staff},{RoleNames.MuseumStaff}")]
+    [HttpGet("refunds")]
+    public async Task<IActionResult> GetRefunds(
+        [FromQuery] int? museumId = null,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null,
+        [FromQuery] string? scope = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20)
+    {
+        var privileged = Admin || User.IsInRole(RoleNames.Staff);
+        return Result(await service.GetRefundList(museumId, from, to, scope, page, pageSize, UserId, privileged));
+    }
+
+    [Authorize(Roles = $"{RoleNames.Admin},{RoleNames.Staff}")]
+    [HttpPost("orders/{orderId:guid}/refund")]
+    public async Task<IActionResult> ProcessRefund(Guid orderId, [FromBody] ProcessRefundRequest request) =>
+        Result(await service.ProcessRefund(orderId, UserId, request));
 
     [AllowAnonymous, HttpGet("resources/{resourceId:int}/access")]
     public async Task<IActionResult> Access(int resourceId) => Result(await service.Access(resourceId,

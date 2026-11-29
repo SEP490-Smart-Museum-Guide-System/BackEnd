@@ -437,17 +437,39 @@ public partial class CommerceService(ApplicationDbContext db,
         await StaffAccess(museumId, staff, admin);
         if (fromUtc.Kind != DateTimeKind.Utc || toUtc.Kind != DateTimeKind.Utc || toUtc <= fromUtc || toUtc - fromUtc > TimeSpan.FromDays(366))
             throw new CommerceException("Chọn khoảng thời gian UTC hợp lệ, tối đa 366 ngày (từ bao gồm, đến không bao gồm).");
-        var totals = await db.PurchaseOrders.Where(o => o.MuseumId == museumId && o.Status == "paid" && o.PaidAt >= fromUtc && o.PaidAt < toUtc)
-            .GroupBy(o => o.Currency).Select(g => new { Currency = g.Key, Count = g.Count(), Total = g.Sum(o => o.Amount) }).ToListAsync();
+        var settledOrders = await db.PurchaseOrders.AsNoTracking()
+            .Where(o => o.MuseumId == museumId && o.PaidAt != null && o.PaidAt >= fromUtc && o.PaidAt < toUtc && (o.Status == "paid" || o.Status == "cancelled"))
+            .ToListAsync();
+        var totals = settledOrders
+            .GroupBy(o => o.Currency)
+            .Select(g => new
+            {
+                Currency = g.Key,
+                PaidOrders = g.Count(o => o.Status == "paid"),
+                Gross = g.Sum(o => o.Amount),
+                Refunded = g.Sum(o => o.RefundedAmount)
+            })
+            .ToList();
         var failures = await (from a in db.PaymentAttempts join o in db.PurchaseOrders on a.OrderId equals o.Id
             where o.MuseumId == museumId && a.Status == "failed" && a.CompletedAt >= fromUtc && a.CompletedAt < toUtc
             group a by o.Currency into g select new { Currency = g.Key, Count = g.Count() }).ToListAsync();
         return totals.Select(x => x.Currency).Union(failures.Select(x => x.Currency)).Order()
-            .Select(c => new RevenueResponse(c, totals.FirstOrDefault(x => x.Currency == c)?.Count ?? 0,
-                totals.FirstOrDefault(x => x.Currency == c)?.Total ?? 0, failures.FirstOrDefault(x => x.Currency == c)?.Count ?? 0)).ToList();
+            .Select(c =>
+            {
+                var row = totals.FirstOrDefault(x => x.Currency == c);
+                var gross = row?.Gross ?? 0m;
+                var refunded = row?.Refunded ?? 0m;
+                var net = gross - refunded;
+                return new RevenueResponse(c, row?.PaidOrders ?? 0, net, failures.FirstOrDefault(x => x.Currency == c)?.Count ?? 0)
+                {
+                    GrossRevenue = gross,
+                    RefundedAmount = refunded,
+                    NetRevenue = net
+                };
+            }).ToList();
     }
 
-    public async Task<VisitReportResponse> VisitReport(int museumId, DateTime fromUtc, DateTime toUtc, Guid staff, bool admin)
+    public async Task<VisitReportResponse> VisitReport(int museumId, DateTime fromUtc, DateTime toUtc, Guid staff, bool admin, int? tourId = null, string? visitStatus = null)
     {
         await StaffAccess(museumId, staff, admin);
         if (fromUtc.Kind != DateTimeKind.Utc || toUtc.Kind != DateTimeKind.Utc || toUtc <= fromUtc || toUtc - fromUtc > TimeSpan.FromDays(366))
@@ -455,9 +477,14 @@ public partial class CommerceService(ApplicationDbContext db,
 
         // Cohort by visit start time: all metrics share the same set of visits.
         var visits = db.Visits.AsNoTracking().Where(v => v.MuseumId == museumId && v.StartedAt >= fromUtc && v.StartedAt < toUtc);
+        if (tourId.HasValue)
+            visits = visits.Where(v => v.TourId == tourId.Value);
+        if (!string.IsNullOrWhiteSpace(visitStatus))
+            visits = visits.Where(v => v.Status == visitStatus.Trim());
         var totals = await visits.GroupBy(_ => 1).Select(g => new {
             Total = g.Count(), Visitors = g.Select(v => v.VisitorId).Distinct().Count(),
-            Guided = g.Count(v => v.TourId != null), Completed = g.Count(v => v.Status == VisitStatus.Completed)
+            Guided = g.Count(v => v.TourId != null || v.TourVersionId != null || v.PersonalizedTourId != null),
+            Completed = g.Count(v => v.Status == VisitStatus.Completed)
         }).SingleOrDefaultAsync();
         var views = await (from item in db.Set<VisitItem>().AsNoTracking()
                            join visit in visits on item.VisitId equals visit.Id

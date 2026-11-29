@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using SMGS.Application.DTOs.Common;
 using SMGS.Application.DTOs.Experience;
+using SMGS.Application.DTOs.Monitoring;
 using SMGS.Application.Interfaces;
 using SMGS.Domain.Constants;
 using SMGS.Domain.Entities;
@@ -19,7 +21,7 @@ namespace SMGS.API.Controllers;
 [Authorize]
 public class ArtifactVisionController(IAccountAdminService scopes, ApplicationDbContext db,
     IHttpClientFactory clients, IConfiguration config, IRecognitionService? recognition = null,
-    ILogger<ArtifactVisionController>? logger = null) : ControllerBase
+    ILogger<ArtifactVisionController>? logger = null, IAiMonitoringService? monitoring = null) : ControllerBase
 {
     private Guid UserId => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : Guid.Empty;
     private bool Admin => User.IsInRole(RoleNames.Admin);
@@ -108,6 +110,7 @@ public class ArtifactVisionController(IAccountAdminService scopes, ApplicationDb
         [FromQuery(Name = "museum_id")] int? museumId = null, CancellationToken ct = default,
         [FromQuery] Guid? requestId = null) => Run(async () =>
     {
+        var sw = Stopwatch.StartNew();
         if (topK is < 1 or > 10 || museumId is <= 0 || requestId == Guid.Empty)
             throw new VisionError(422, "Tham số nhận diện không hợp lệ.");
         if (requestId.HasValue && !User.IsInRole(RoleNames.Visitor)) return Forbid();
@@ -123,7 +126,20 @@ public class ArtifactVisionController(IAccountAdminService scopes, ApplicationDb
             return Ok(ResponseDto<object>.Success(new { matched = false, artifactId = (int?)null, similarity = 0,
                 margin = 0, requiresConfirmation = true, candidates = Array.Empty<object>(), message = "Chưa có hiện vật đã xuất bản để nhận diện." }));
         form.Add(new StringContent(JsonSerializer.Serialize(ids)), "artifact_ids");
-        var result = await Send(HttpMethod.Post, $"/api/v1/recognitions?top_k={topK}", ct, form);
+        JsonObject result;
+        try
+        {
+            result = await Send(HttpMethod.Post, $"/api/v1/recognitions?top_k={topK}", ct, form);
+        }
+        catch (Exception ex) when (ex is VisionError or HttpRequestException or OperationCanceledException or JsonException)
+        {
+            if (monitoring is not null && !ct.IsCancellationRequested)
+                await monitoring.RecordEventAsync(new RecordAiEventRequest(
+                    AiServiceNames.Vision, "Recognize", AiEventStatuses.Error, museumId, null, UserId, (int)sw.ElapsedMilliseconds,
+                    $"Lỗi AI Vision khi nhận diện ảnh: {ex.Message}", null, AutoCreateIncident: true,
+                    IncidentTitle: "Sự cố dịch vụ AI Vision"), CancellationToken.None);
+            throw;
+        }
         // Also defend against an older AI service that ignores artifact_ids.
         var candidates = result["candidates"] as JsonArray ?? throw new JsonException();
         var allowed = ids.ToHashSet();
@@ -168,6 +184,25 @@ public class ArtifactVisionController(IAccountAdminService scopes, ApplicationDb
                 logger?.LogWarning(e, "Unable to record Vision match {ArtifactId}.", artifactId);
                 result["recordingFailed"] = true;
             }
+        }
+        if (monitoring is not null)
+        {
+            var finalMatched = result["matched"] is JsonValue fm && fm.TryGetValue<bool>(out var mVal) && mVal;
+            var simText = result["similarity"]?.ToJsonString() ?? "0";
+            await monitoring.RecordEventAsync(new RecordAiEventRequest(
+                AiServiceNames.Vision,
+                "Recognize",
+                finalMatched ? AiEventStatuses.Success : AiEventStatuses.Fallback,
+                museumId,
+                winner,
+                UserId,
+                (int)sw.ElapsedMilliseconds,
+                finalMatched
+                    ? $"Nhận diện thành công hiện vật #{winner} (similarity={simText})"
+                    : $"Nhận diện chưa chắc chắn ({filtered.Count} ứng viên, similarity={simText})",
+                null,
+                AutoCreateIncident: !finalMatched && filtered.Count == 0,
+                IncidentTitle: !finalMatched && filtered.Count == 0 ? "AI Vision không tìm thấy ứng viên phù hợp" : null), ct);
         }
         return Ok(ResponseDto<JsonObject>.Success(result));
     }, ct);

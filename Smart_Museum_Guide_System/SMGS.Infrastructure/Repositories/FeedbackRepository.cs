@@ -115,12 +115,13 @@ public class FeedbackRepository(ApplicationDbContext db) : IFeedbackRepository
 
 public class ComplaintRepository(ApplicationDbContext db) : IComplaintRepository
 {
-    public async Task<Complaint?> GetByIdAsync(int id) => await db.Complaints.FindAsync(id);
+    public async Task<Complaint?> GetByIdAsync(int id) =>
+        await db.Complaints.Include(c => c.StatusHistories).SingleOrDefaultAsync(c => c.Id == id);
 
     public async Task<(IList<Complaint> Items, int TotalCount)> GetPagedAsync(
         Guid? visitorId, string? status, Guid? assignedTo, int page, int pageSize)
     {
-        var query = db.Complaints.AsNoTracking().AsQueryable();
+        var query = db.Complaints.AsNoTracking().Include(c => c.StatusHistories).AsQueryable();
 
         if (visitorId.HasValue) query = query.Where(c => c.VisitorId == visitorId.Value);
         if (assignedTo.HasValue) query = query.Where(c => c.AssignedTo == assignedTo.Value);
@@ -147,5 +148,32 @@ public class ComplaintRepository(ApplicationDbContext db) : IComplaintRepository
     {
         db.Complaints.Update(complaint);
         await db.SaveChangesAsync();
+    }
+
+    public async Task AddStatusHistoryAsync(ComplaintStatusHistory history)
+    {
+        db.ComplaintStatusHistories.Add(history);
+        await db.SaveChangesAsync();
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, string>> GetUserNamesAsync(IEnumerable<Guid> userIds)
+    {
+        var ids = userIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (ids.Count == 0)
+            return new Dictionary<Guid, string>();
+
+        var rows = await db.Users
+            .AsNoTracking()
+            .Where(u => ids.Contains(u.Id))
+            .Select(u => new
+            {
+                u.Id,
+                Name = string.IsNullOrWhiteSpace(u.FullName)
+                    ? (u.Email ?? u.UserName ?? string.Empty)
+                    : u.FullName!
+            })
+            .ToListAsync();
+
+        return rows.ToDictionary(x => x.Id, x => x.Name);
     }
 }

@@ -28,8 +28,9 @@ public class GuideHistoryService(
     public async Task<int> PurgeExpiredAsync(CancellationToken cancellationToken = default)
     {
         var cutoff = CutoffUtc;
+        // Preserve unsupported AI Q&A logs (Supported == false) for F15 operational quality monitoring.
         var expired = await db.GuideChatMessages
-            .Where(m => m.CreatedAt < cutoff)
+            .Where(m => m.Supported && m.CreatedAt < cutoff)
             .ToListAsync(cancellationToken);
 
         if (expired.Count == 0) return 0;
@@ -56,7 +57,7 @@ public class GuideHistoryService(
         var cutoff = now.AddHours(-RetentionHours);
 
         var expired = await db.GuideChatMessages
-            .Where(m => m.CreatedAt < cutoff)
+            .Where(m => m.Supported && m.CreatedAt < cutoff)
             .ToListAsync(cancellationToken);
         if (expired.Count > 0)
         {

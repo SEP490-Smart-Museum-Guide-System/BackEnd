@@ -488,11 +488,11 @@ try
 
     // TC-NEW-01 & TC-NEW-02: Khi đang có khách đi (Visitor A đang InProgress), kể cả Curator cũng không được xóa Tour (409); Staff xóa Tour đã duyệt bị chặn 403.
     await Reject(
-        async () => await Run(db => Tours(db).DeleteAsync(createdTour.Id, staff, admin: false, curator: false)),
+        async () => await Run(async db => { await Tours(db).DeleteAsync(createdTour.Id, staff, admin: false, curator: false); return true; }),
         403,
         "TC-NEW-01: MuseumStaff cannot delete a tour that has an approved version");
     await Reject(
-        async () => await Run(db => Tours(db).DeleteAsync(createdTour.Id, curator, admin: false, curator: true)),
+        async () => await Run(async db => { await Tours(db).DeleteAsync(createdTour.Id, curator, admin: false, curator: true); return true; }),
         409,
         "TC-NEW-02: Curator cannot delete a tour while Visitor A is InProgress");
 

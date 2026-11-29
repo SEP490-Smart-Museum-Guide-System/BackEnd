@@ -119,15 +119,15 @@ var complaints = new FakeComplaints();
 var complaintService = new ComplaintService(complaints, notifSpy);
 Check((await complaintService.CreateAsync(visitor, new() { Subject = "  ", Body = "x" })).StatusCode == 400, "Tiêu đề rỗng phải bị từ chối.");
 var complaint = await complaintService.CreateAsync(visitor, new() { Subject = " Thanh toán lỗi ", Body = " Bị trừ tiền 2 lần " });
-Check(complaint.StatusCode == 201 && complaint.Data is { Status: ComplaintStatus.New, Subject: "Thanh toán lỗi" }, "Tạo khiếu nại ở trạng thái New.");
+Check(complaint.StatusCode == 201 && complaint.Data is { Status: ComplaintStatus.New, Subject: "Thanh toán lỗi" } && complaint.Data.StatusHistories.Count == 1, "Tạo khiếu nại ở trạng thái New và ghi lịch sử.");
 Check(notifSpy.SystemStaffCalls == 1, "Khiếu nại mới phải bắn thông báo COMPLAINT_CREATED tới System Staff.");
 var cid = complaint.Data!.Id;
 Check((await complaintService.GetMineByIdAsync(cid, other)).StatusCode == 404, "Khách khác không xem được khiếu nại.");
 Check((await complaintService.UpdateStatusAsync(cid, staff, new() { Status = ComplaintStatus.Resolved })).StatusCode == 400, "New → Resolved không hợp lệ.");
 var assigned = await complaintService.AssignToMeAsync(cid, staff);
-Check(assigned.Data is { Status: ComplaintStatus.InProgress } && assigned.Data.AssignedTo == staff, "Nhận xử lý → InProgress.");
+Check(assigned.Data is { Status: ComplaintStatus.InProgress } && assigned.Data.AssignedTo == staff && assigned.Data.StatusHistories.Count == 2, "Nhận xử lý → InProgress và ghi lịch sử.");
 var resolved = await complaintService.UpdateStatusAsync(cid, staff, new() { Status = ComplaintStatus.Resolved, ResolutionNote = " Đã hoàn tiền " });
-Check(resolved.Data is { Status: ComplaintStatus.Resolved, ResolutionNote: "Đã hoàn tiền" } && resolved.Data.ResolvedAt is not null, "Giải quyết lưu ghi chú và thời điểm.");
+Check(resolved.Data is { Status: ComplaintStatus.Resolved, ResolutionNote: "Đã hoàn tiền" } && resolved.Data.ResolvedAt is not null && resolved.Data.StatusHistories.Count == 3, "Giải quyết lưu ghi chú, thời điểm và lịch sử.");
 Check(notifSpy.Events.Any(e => e.RecipientId == visitor && e.Type == NotificationTypes.ComplaintStatusUpdated && e.ReferenceId == cid.ToString()),
     "Cập nhật trạng thái khiếu nại phải bắn thông báo COMPLAINT_STATUS_UPDATED cho Visitor.");
 Check((await complaintService.AssignToMeAsync(cid, staff)).StatusCode == 400, "Không nhận lại khiếu nại đã xong.");
@@ -188,6 +188,7 @@ sealed class FakeFeedbacks(FakeVisits visits) : IFeedbackRepository
 sealed class FakeComplaints : IComplaintRepository
 {
     readonly List<Complaint> items = new();
+    readonly List<ComplaintStatusHistory> histories = new();
     public Task<Complaint?> GetByIdAsync(int id) => Task.FromResult(items.FirstOrDefault(c => c.Id == id));
     public Task<(IList<Complaint> Items, int TotalCount)> GetPagedAsync(Guid? visitorId, string? status, Guid? assignedTo, int page, int pageSize)
     {
@@ -196,6 +197,15 @@ sealed class FakeComplaints : IComplaintRepository
     }
     public Task<Complaint> CreateAsync(Complaint c) { c.Id = items.Count + 1; items.Add(c); return Task.FromResult(c); }
     public Task UpdateAsync(Complaint c) => Task.CompletedTask;
+    public Task AddStatusHistoryAsync(ComplaintStatusHistory h)
+    {
+        h.Id = histories.Count + 1;
+        histories.Add(h);
+        var parent = items.FirstOrDefault(c => c.Id == h.ComplaintId);
+        if (parent is not null && !parent.StatusHistories.Contains(h))
+            parent.StatusHistories.Add(h);
+        return Task.CompletedTask;
+    }
 }
 
 sealed class FakeMuseums : IMuseumRepository

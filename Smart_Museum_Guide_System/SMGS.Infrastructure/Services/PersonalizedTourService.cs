@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using SMGS.Application.DTOs.Experience;
+using SMGS.Application.DTOs.Monitoring;
 using SMGS.Application.Interfaces;
 using SMGS.Domain.Constants;
 using SMGS.Domain.Entities;
@@ -11,7 +13,7 @@ using SMGS.Infrastructure.Data;
 namespace SMGS.Infrastructure.Services;
 
 public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourModel model, ICommerceService commerce,
-    IMemoryCache cache, TimeProvider clock) : IPersonalizedTourService
+    IMemoryCache cache, TimeProvider clock, IAiMonitoringService? monitoring = null) : IPersonalizedTourService
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private record Preview(Guid Owner, PersonalTourResult Result);
@@ -51,6 +53,7 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
 
     public async Task<PersonalTourResult> Recommend(PersonalizedTourRequest request, Guid user, CancellationToken ct)
     {
+        var sw = Stopwatch.StartNew();
         if (request.AvailableMinutes is < 5 or > 240 || request.MaxStops is < 1 or > 30 || request.Interests is null ||
             request.Interests.Length is < 1 or > 8 || request.Interests.Any(x => string.IsNullOrWhiteSpace(x) || x.Trim().Length is < 2 or > 80))
             throw new ExperienceException("Chọn thời gian từ 5 đến 240 phút và 1–8 sở thích hợp lệ.");
@@ -58,10 +61,23 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
             ?? throw new ExperienceException("Không tìm thấy bảo tàng.", 404);
         var interests = request.Interests.Select(i => i.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var candidates = await Candidates(museum.Id, user, ct);
-        var result = candidates.Count == 0 ? new TourModelResult("content-tfidf-v1", 0, false,
-            "Chưa có hiện vật có nội dung tiếng Việt đã xuất bản phù hợp quyền truy cập của bạn.", []) :
-            await model.Recommend(new(museum.Id, request.AvailableMinutes, interests, request.MaxStops, candidates), ct);
-        ValidateModel(result, candidates, request);
+        TourModelResult result;
+        try
+        {
+            result = candidates.Count == 0 ? new TourModelResult("content-tfidf-v1", 0, false,
+                "Chưa có hiện vật có nội dung tiếng Việt đã xuất bản phù hợp quyền truy cập của bạn.", []) :
+                await model.Recommend(new(museum.Id, request.AvailableMinutes, interests, request.MaxStops, candidates), ct);
+            ValidateModel(result, candidates, request);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            if (monitoring is not null)
+                await monitoring.RecordEventAsync(new RecordAiEventRequest(
+                    AiServiceNames.Tour, "Recommend", AiEventStatuses.Error, museum.Id, null, user, (int)sw.ElapsedMilliseconds,
+                    $"Lỗi AI Tour tại \"{museum.Name}\": {ex.Message}", string.Join(", ", interests), AutoCreateIncident: true,
+                    IncidentTitle: $"Sự cố gợi ý tour AI tại {museum.Name}"), ct);
+            throw;
+        }
         var stops = result.Stops.Select((s, i) => {
             var c = candidates.Single(c => c.ArtifactId == s.ArtifactId);
             return new PersonalTourStop(c.ArtifactId, c.ContentVersionId, c.Name, i + 1, c.GalleryId, c.GalleryName,
@@ -71,6 +87,15 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
             result.EstimatedMinutes, result.EngineVersion, result.UsedFallback, result.Notice, stops, clock.GetUtcNow().UtcDateTime, false);
         // One pending preview per visitor, bounded rather than one entry per request.
         cache.Set(CacheKey(user), new Preview(user, preview), TimeSpan.FromMinutes(15));
+        if (monitoring is not null)
+            await monitoring.RecordEventAsync(new RecordAiEventRequest(
+                AiServiceNames.Tour, "Recommend",
+                result.UsedFallback || stops.Count == 0 ? AiEventStatuses.Fallback : AiEventStatuses.Success,
+                museum.Id, null, user, (int)sw.ElapsedMilliseconds,
+                stops.Count > 0
+                    ? $"Tạo tour cá nhân hóa {stops.Count} điểm dừng ({result.EstimatedMinutes:0} phút) tại \"{museum.Name}\""
+                    : $"AI Tour trả về fallback tại \"{museum.Name}\": {result.Notice}",
+                $"Sở thích: {string.Join(", ", interests)}"), ct);
         return preview;
     }
 

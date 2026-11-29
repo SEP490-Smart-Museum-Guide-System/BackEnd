@@ -32,6 +32,8 @@ public class Complaint
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }
     public DateTime? ResolvedAt { get; set; }
+
+    public virtual ICollection<ComplaintStatusHistory> StatusHistories { get; set; } = new List<ComplaintStatusHistory>();
 }
 
 public static class ComplaintStatus
