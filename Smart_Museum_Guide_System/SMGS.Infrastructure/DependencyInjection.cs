@@ -152,6 +152,7 @@ public static class DependencyInjection
         services.AddScoped<NotificationService>();
         services.AddScoped<INotificationService>(sp => sp.GetRequiredService<NotificationService>());
         services.AddScoped<INotificationPublisher>(sp => sp.GetRequiredService<NotificationService>());
+        services.AddHostedService<ContentNotificationWorker>();
         return services;
     }
 }

@@ -49,6 +49,31 @@ public class ArtifactAssetService(
         return artifact.AccessLevel == "free";
     }
 
+    private async Task<bool> CanPreviewAsync(Artifact artifact, Guid? userId)
+    {
+        if (!userId.HasValue) return false;
+        var roles = await (from ur in db.UserRoles join role in db.Roles on ur.RoleId equals role.Id
+            where ur.UserId == userId.Value select role.Name).ToListAsync();
+        return (roles.Contains(RoleNames.Admin) || roles.Contains(RoleNames.MuseumStaff) || roles.Contains(RoleNames.Curator))
+            && await CanManageArtifactAsync(userId.Value, roles.Contains(RoleNames.Admin), artifact);
+    }
+
+    private IQueryable<ArtifactMedia> VisibleMedia(IQueryable<ArtifactMedia> query, int artifactId)
+    {
+        // Audio is public only when referenced by a current, approved version. This also
+        // hides unattached uploads during the gap between upload and content submission.
+        var prefix = $"/api/artifacts/{artifactId}/media/";
+        return query.Where(m => m.MediaType != "audio" || db.ArtifactContentVersions.Any(v =>
+            v.Content.ArtifactId == artifactId && v.IsCurrent && v.Status == ContentStatuses.Published
+            && (v.AudioUrl == prefix + m.Id + "/file" || (v.AudioUrl != null &&
+                (v.AudioUrl.StartsWith("https://") || v.AudioUrl.StartsWith("http://")) && v.AudioUrl.EndsWith(prefix + m.Id + "/file")))));
+    }
+
+    private async Task<bool> CanReadMediaAsync(ArtifactMedia media, Guid? userId) =>
+        await CanPreviewAsync(media.Artifact, userId) ||
+        (await CanReadArtifactAssetsAsync(media.Artifact, userId) && await VisibleMedia(
+            db.ArtifactMedias.Where(m => m.Id == media.Id), media.ArtifactId).AnyAsync());
+
     public static ArtifactMediaResponseDto MapMedia(ArtifactMedia m) => new()
     {
         Id = m.Id,
@@ -90,6 +115,12 @@ public class ArtifactAssetService(
             return ResponseDto<List<ArtifactMediaResponseDto>>.Fail("Không tìm thấy hiện vật.", 404);
 
         var query = db.ArtifactMedias.AsNoTracking().Where(m => m.ArtifactId == artifactId);
+        if (!await CanPreviewAsync(artifact, userId))
+        {
+            // Preserve public image/video metadata used by discovery. File access still
+            // enforces entitlement; unpublished audio metadata is always hidden.
+            query = VisibleMedia(query, artifactId);
+        }
 
         if (!string.IsNullOrWhiteSpace(mediaType))
         {
@@ -182,8 +213,8 @@ public class ArtifactAssetService(
         if (media is null)
             return ResponseDto<(Stream, string, string)>.Fail("Không tìm thấy media.", 404);
 
-        if (!await CanReadArtifactAssetsAsync(media.Artifact, userId))
-            return ResponseDto<(Stream, string, string)>.Fail("Cần pass còn hiệu lực cho nội dung premium này.", 403);
+        if (!await CanReadMediaAsync(media, userId))
+            return ResponseDto<(Stream, string, string)>.Fail("Bạn chưa có quyền truy cập tệp này hoặc tệp chưa được xuất bản.", 403);
 
         try { return ResponseDto<(Stream, string, string)>.Success((await store.OpenReadAsync(media.StorageKey, cancellationToken), media.ContentType, media.FileName)); }
         catch (FileNotFoundException) { return ResponseDto<(Stream, string, string)>.Fail("Không tìm thấy file.", 404); }
@@ -200,8 +231,8 @@ public class ArtifactAssetService(
             return ResponseDto<string>.Fail("Không tìm thấy media.", 404);
         if (!string.Equals(media.MediaType, "audio", StringComparison.OrdinalIgnoreCase))
             return ResponseDto<string>.Fail("Tệp này không phải audio.", 415);
-        if (!await CanReadArtifactAssetsAsync(media.Artifact, userId))
-            return ResponseDto<string>.Fail("Cần pass còn hiệu lực cho nội dung premium này.", 403);
+        if (!await CanReadMediaAsync(media, userId))
+            return ResponseDto<string>.Fail("Bạn chưa có quyền truy cập tệp âm thanh hoặc tệp chưa được xuất bản.", 403);
 
         try
         {
@@ -217,7 +248,8 @@ public class ArtifactAssetService(
     public async Task<ResponseDto<object>> DeleteMediaAsync(
         int artifactId, int mediaId, Guid userId, bool isAdmin)
     {
-        var media = await db.ArtifactMedias
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var media = await db.ArtifactMedias.FromSqlInterpolated($"SELECT * FROM artifact_medias WHERE \"Id\" = {mediaId} FOR UPDATE")
             .Include(m => m.Artifact)
             .FirstOrDefaultAsync(m => m.Id == mediaId && m.ArtifactId == artifactId);
 
@@ -227,9 +259,15 @@ public class ArtifactAssetService(
         if (!await CanManageArtifactAsync(userId, isAdmin, media.Artifact))
             return ResponseDto<object>.Fail("Bạn không có quyền quản lý hiện vật này.", 403);
 
+        var audioPath = ContentAudio.Path(artifactId, mediaId);
+        if (await db.ArtifactContentVersions.AnyAsync(v => v.AudioUrl == audioPath ||
+            (v.AudioUrl != null && (v.AudioUrl.StartsWith("https://") || v.AudioUrl.StartsWith("http://")) && v.AudioUrl.EndsWith(audioPath))))
+            return ResponseDto<object>.Fail("Không thể xóa tệp vì đang được một phiên bản nội dung sử dụng.", 409);
+
         var key = media.StorageKey;
         db.ArtifactMedias.Remove(media);
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
         await DeleteUnreferenced(key);
 
         return ResponseDto<object>.Success(null!, "Đã xóa media thành công.");
@@ -481,7 +519,9 @@ public class ArtifactAssetService(
 
         var publishedVersions = await contentsQuery.OrderBy(v => v.Content.LanguageCode).ToListAsync();
 
-        var mediaQuery = artifact.MediaItems.AsEnumerable();
+        var visibleMedia = db.ArtifactMedias.AsNoTracking().Where(m => m.ArtifactId == artifactId);
+        if (!await CanPreviewAsync(artifact, userId)) visibleMedia = VisibleMedia(visibleMedia, artifactId);
+        var mediaQuery = (await visibleMedia.ToListAsync()).AsEnumerable();
         if (!string.IsNullOrWhiteSpace(languageCode))
         {
             var lang = languageCode.Trim().ToLowerInvariant();

@@ -5,6 +5,7 @@ public class ArtifactContentVersion
     public int Id { get; set; }
     public int ArtifactContentId { get; set; }
     public int VersionNo { get; set; }
+    public Guid? SubmissionId { get; set; }
     public string Title { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string? NarrationText { get; set; }

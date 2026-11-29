@@ -133,8 +133,27 @@ var invalid = new SubmitArtifactContentRequestDto { LanguageCode = "../vi", Titl
 Check(!Validator.TryValidateObject(invalid, new ValidationContext(invalid), new List<ValidationResult>(), true), "Language format must be validated.");
 
 // CD-06B & CD-07 Media and 3D model validation checks
-var mediaCheck = ArtifactAssetStore.ValidateMedia([1, 2, 3, 4], "narration.mp3", "audio");
+var mp3Frame = new byte[417];
+mp3Frame[0] = 0xff; mp3Frame[1] = 0xfb; mp3Frame[2] = 0x90;
+var mediaCheck = ArtifactAssetStore.ValidateMedia(mp3Frame, "narration.mp3", "audio");
 Check(mediaCheck is { MediaType: "audio", ContentType: "audio/mpeg", Extension: ".mp3" }, "Valid audio media accepted.");
+foreach (var ext in new[] { ".mp3", ".wav", ".ogg", ".m4a", ".mp4", ".webm" })
+    try { ArtifactAssetStore.ValidateMedia("MZ executable renamed"u8.ToArray(), "fake" + ext); throw new Exception("Renamed executable accepted"); }
+    catch (ArgumentException) { }
+try { ArtifactAssetStore.ValidateMedia(mp3Frame[..100], "truncated.mp3"); throw new Exception("Truncated MP3 accepted"); } catch (ArgumentException) { }
+
+var replayRepo = new ContentRepository();
+var replayService = new ArtifactContentService(replayRepo, artifacts);
+var replayDto = new SubmitArtifactContentRequestDto { Title = "Một lần gửi", Description = "Nội dung đã kiểm chứng", SubmissionId = Guid.NewGuid() };
+var firstSubmission = await replayService.SubmitAsync(1, replayDto, user);
+var repeatedSubmission = await replayService.SubmitAsync(1, replayDto, user);
+Check(firstSubmission.StatusCode == 201 && repeatedSubmission.StatusCode == 200 && repeatedSubmission.Data?.Id == firstSubmission.Data?.Id, "Same submission must replay saved version.");
+replayDto.Description = "Nội dung khác";
+Check((await replayService.SubmitAsync(1, replayDto, user)).StatusCode == 409, "Same submission ID cannot overwrite a different payload.");
+replayDto.SubmissionId = Guid.NewGuid(); replayDto.AudioUrl = "/api/artifacts/2/media/5/file";
+Check((await replayService.SubmitAsync(1, replayDto, user)).StatusCode == 400, "Cross-artifact audio must be rejected.");
+replayDto.AudioUrl = "https://untrusted.invalid/audio.mp3";
+Check((await replayService.SubmitAsync(1, replayDto, user)).StatusCode == 400, "External audio must be rejected.");
 try { ArtifactAssetStore.ValidateMedia([1, 2], "script.exe"); throw new Exception("Exe must fail"); } catch (ArgumentException) { }
 try { ArtifactAssetStore.ValidateMedia([1, 2], "photo.png", "video"); throw new Exception("Mismatched mediaType must fail"); } catch (ArgumentException) { }
 
@@ -147,6 +166,7 @@ try { ArtifactAssetStore.Validate3DModel([1, 2, 3, 4], "fake.glb"); throw new Ex
 try { ArtifactAssetStore.Validate3DModel(Encoding.UTF8.GetBytes("{}"), "invalid.gltf"); throw new Exception("GLTF without asset must fail"); } catch (ArgumentException) { }
 
 await ScopeChecks.RunAsync();
+ContentErrorChecks.Run();
 if (args.Contains("--database")) await DatabaseChecks.RunAsync();
 Console.WriteLine("PASS: authorization, CD-01/CD-02/CD-03/CD-06/CD-07 endpoints, manual narration & versioning, media/3D validation, review guards, audit mapping, conflicts and pagination.");
 
@@ -155,6 +175,8 @@ sealed class ContentRepository : IArtifactContentRepository
     readonly List<ArtifactContentVersion> versions = new();
     public bool Conflict { get; set; }
     public int Reviews { get; private set; }
+    public Task<bool> IsValidAudioAsync(int artifactId, string audioUrl) => Task.FromResult(artifactId == 1 && audioUrl == "/api/artifacts/1/media/5/file");
+    public Task<ArtifactContentVersion?> FindSubmissionAsync(Guid userId, Guid submissionId) => Task.FromResult(versions.FirstOrDefault(v => v.CreatedBy == userId && v.SubmissionId == submissionId));
     public Task<ArtifactContentVersion?> GetByIdAsync(int id) => Task.FromResult(versions.FirstOrDefault(v => v.Id == id));
     public Task<ArtifactContentVersion?> GetPublishedAsync(int id, string language) => Task.FromResult(versions.FirstOrDefault(v => v.IsCurrent && v.Content.LanguageCode == language));
     public Task<(List<ArtifactContentVersion> Items, int TotalCount)> GetPagedAsync(int? museum, int? artifact, string? status, int page, int size, Guid? scopeUserId = null) => Task.FromResult((versions.ToList(), versions.Count));

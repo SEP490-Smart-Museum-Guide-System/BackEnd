@@ -7,6 +7,7 @@ using SMGS.Domain.Constants;
 namespace SMGS.API.Controllers;
 
 [ApiController]
+[TypeFilter(typeof(ContentErrorFilter))]
 [Route("api/artifact-contents")]
 [Produces("application/json")]
 [Authorize(Roles = RoleNames.Curator)]
