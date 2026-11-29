@@ -2,10 +2,13 @@ using SMGS.Application.Interfaces;
 using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using SMGS.Application.DTOs.Account;
 using SMGS.Application.DTOs.Artifact;
@@ -30,7 +33,7 @@ internal static class DatabaseChecks
         var config = new ConfigurationBuilder().AddJsonFile(Path.Combine(api, "appsettings.json"))
             .AddJsonFile(Path.Combine(api, "appsettings.Development.json"), true)
             .AddUserSecrets("smgs-api-local-development").AddEnvironmentVariables().Build();
-        var connection = Environment.GetEnvironmentVariable("SMGS_TEST_CONNECTION") ?? config.GetConnectionString("DefaultConnection")
+        var connection = Environment.GetEnvironmentVariable("SMGS_TEST_CONNECTION")
             ?? throw new InvalidOperationException("Set SMGS_TEST_CONNECTION for database checks.");
 
         var schema = "smgs_content_test_" + Guid.NewGuid().ToString("N");
@@ -46,6 +49,14 @@ internal static class DatabaseChecks
         try
         {
             await setup.Database.ExecuteSqlRawAsync(setup.Database.GenerateCreateScript());
+            var contentMigration = new SMGS.Infrastructure.Migrations.ContentSubmissionId();
+            var sqlGenerator = setup.GetService<IMigrationsSqlGenerator>();
+            foreach (var command in sqlGenerator.Generate(contentMigration.DownOperations, setup.Model))
+                await setup.Database.ExecuteSqlRawAsync(command.CommandText);
+            foreach (var command in sqlGenerator.Generate(contentMigration.UpOperations, setup.Model))
+                await setup.Database.ExecuteSqlRawAsync(command.CommandText);
+            Check(!await setup.ContentNotificationEvents.AnyAsync(), "Content migration must create an empty outbox.");
+            Console.WriteLine("PASS WF-01 migration down/up on isolated schema.");
 
             // Build DI container for Identity + Services on the isolated schema
             var testConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -62,6 +73,7 @@ internal static class DatabaseChecks
             services.AddSingleton<IHostEnvironment>(new FakeHostEnvironment(tempAssetsDir));
             services.AddSingleton<IConfiguration>(testConfig);
             services.AddInfrastructure(testConfig);
+            services.AddScoped<INotificationPublisher>(sp => new NotificationService(sp.GetRequiredService<ApplicationDbContext>()));
             await using var provider = services.BuildServiceProvider();
 
             await DataSeeder.SeedDevelopmentAccountsAsync(provider);
@@ -267,16 +279,20 @@ internal static class DatabaseChecks
             // 4. TEST CD-06A/B & CD-07: Narration, Media, Mô hình 3D & Kết nối Viewer
             // =========================================================================
             // 4a. Upload Media (Audio + Image)
-            var mp3Bytes = new byte[] { 0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+            var mp3Bytes = new byte[417];
+            mp3Bytes[0] = 0xff; mp3Bytes[1] = 0xfb; mp3Bytes[2] = 0x90;
             var mediaUpload = await assetService.UploadMediaAsync(
                 seededArtifact.Id, mp3Bytes, "thuyet-minh-fr.mp3", "Audio tiếng Pháp", "audio", "fr", 1, staffId, false);
             Check(mediaUpload.StatusCode == 201 && mediaUpload.Data is not null, "CD-06B: Upload media failed.");
             var mediaId = mediaUpload.Data!.Id;
 
-            var mediaList = await assetService.GetMediaListAsync(seededArtifact.Id);
+            var mediaList = await assetService.GetMediaListAsync(seededArtifact.Id, userId: staffId);
             Check(mediaList.StatusCode == 200 && mediaList.Data!.Any(m => m.Id == mediaId), "CD-06B: List media failed.");
 
-            var mediaFile = await assetService.GetMediaFileAsync(seededArtifact.Id, mediaId);
+            Check((await assetService.GetMediaListAsync(seededArtifact.Id)).Data!.All(m => m.Id != mediaId), "Unattached audio must not be public.");
+            Check((await assetService.GetMediaFileAsync(seededArtifact.Id, mediaId)).StatusCode == 403, "Unattached audio must not be downloadable.");
+            Check((await assetService.GetMediaPlaybackUrlAsync(seededArtifact.Id, mediaId)).StatusCode == 403, "Unattached audio must not receive a playback URL.");
+            var mediaFile = await assetService.GetMediaFileAsync(seededArtifact.Id, mediaId, staffId);
             Check(mediaFile.StatusCode == 200 && mediaFile.Data.Content.CanRead, "CD-06B: Read physical media file failed.");
 
             await mediaFile.Data.Content.DisposeAsync();
@@ -292,12 +308,18 @@ internal static class DatabaseChecks
                 IsAiGenerated = false
             }, staffId);
             Check(manualFr.StatusCode == 201 && manualFr.Data is { IsAiGenerated: false, Status: ContentStatuses.PendingReview }, "CD-06A: Submit manual narration failed.");
+            Check((await assetService.GetMediaFileAsync(seededArtifact.Id, mediaId)).StatusCode == 403, "Pending narration must not be downloadable.");
+            Check((await assetService.GetViewerDataAsync(seededArtifact.Id)).Data!.Media.All(m => m.Id != mediaId), "Viewer must hide pending audio.");
+            Check((await assetService.DeleteMediaAsync(seededArtifact.Id, mediaId, staffId, false)).StatusCode == 409, "Pending content protects its audio reference.");
 
             var approveFr = await contentService.ReviewAsync(manualFr.Data!.Id, new ReviewArtifactContentRequestDto
             {
                 Note = "Approved French narration"
             }, curatorUser.Id, true);
             Check(approveFr.StatusCode == 200 && approveFr.Data is { Status: ContentStatuses.Published, IsCurrent: true }, "CD-06A: Approve narration failed.");
+            var publicAudio = await assetService.GetMediaFileAsync(seededArtifact.Id, mediaId);
+            Check(publicAudio.StatusCode == 200, "Published audio must be public.");
+            await publicAudio.Data.Content.DisposeAsync();
             // Regression: assignments must constrain both page rows and total count in SQL.
             var contentRepository = new ArtifactContentRepository(db);
             var scoped = await contentRepository.GetPagedAsync(null, null, null, 1, 1, staffId);
@@ -355,8 +377,105 @@ internal static class DatabaseChecks
                 "CD-07: QR scan real viewer data failed.");
 
             // 4e. Xóa Media & Xóa 3D Model
-            Check((await assetService.DeleteMediaAsync(seededArtifact.Id, mediaId, staffId, false)).StatusCode == 200, "CD-06B: Delete media failed.");
+            Check((await assetService.DeleteMediaAsync(seededArtifact.Id, mediaId, staffId, false)).StatusCode == 409, "Published narration must protect audio deletion.");
+            var unusedAudio = await assetService.UploadMediaAsync(seededArtifact.Id, mp3Bytes, "unused.mp3", "Unused", "audio", "vi", 0, staffId, false);
+            Check((await assetService.DeleteMediaAsync(seededArtifact.Id, unusedAudio.Data!.Id, staffId, false)).StatusCode == 200, "Unreferenced audio remains deletable.");
             Check((await assetService.Delete3DModelAsync(seededArtifact.Id, staffId, false)).StatusCode == 200, "CD-07: Delete 3D model failed.");
+
+            // Retry races must converge on a single persisted version and outbox event.
+            var submissionId = Guid.NewGuid();
+            async Task<int?> RetrySubmission()
+            {
+                await using var retryDb = Open();
+                var retryService = new ArtifactContentService(new ArtifactContentRepository(retryDb), new ArtifactRepository(retryDb));
+                var response = await retryService.SubmitAsync(seededArtifact.Id, new()
+                {
+                    LanguageCode = "de", Title = "Retry", Description = "Same submitted payload", SubmissionId = submissionId
+                }, staffId);
+                Check(response.StatusCode is 200 or 201, "A concurrent retry must replay or create successfully.");
+                return response.Data?.Id;
+            }
+            var retryIds = await Task.WhenAll(RetrySubmission(), RetrySubmission());
+            Check(retryIds[0] == retryIds[1] && await db.ArtifactContentVersions.CountAsync(v => v.SubmissionId == submissionId) == 1,
+                "Concurrent retries created duplicate versions.");
+
+            // Language filtering must precede any limit, including when its version is old.
+            var frContent = await db.ArtifactContents.SingleAsync(c => c.ArtifactId == seededArtifact.Id && c.LanguageCode == "fr");
+            db.ArtifactContentVersions.AddRange(Enumerable.Range(2, 105).Select(n => new ArtifactContentVersion
+            {
+                ArtifactContentId = frContent.Id, VersionNo = n, Title = "History", Description = "History entry", CreatedBy = staffId
+            }));
+            await db.SaveChangesAsync();
+            Check((await contentService.GetVersionHistoryAsync(seededArtifact.Id, "fr")).Data!.Count == 106,
+                "History must retain more than 100 versions.");
+            Check((await contentService.GetVersionHistoryAsync(seededArtifact.Id, "de")).Data!.Count == 1,
+                "A language outside the newest 100 must still be returned.");
+
+            // Both reviewers load the same revision before either writes.
+            await using (var leftDb = Open())
+            await using (var rightDb = Open())
+            {
+                var leftRepo = new ArtifactContentRepository(leftDb);
+                var rightRepo = new ArtifactContentRepository(rightDb);
+                var pendingIds = await db.ArtifactContentVersions.Where(v => v.ArtifactContentId == frContent.Id && v.Status == ContentStatuses.PendingReview)
+                    .OrderBy(v => v.Id).Select(v => v.Id).Take(2).ToListAsync();
+                var left = (await leftRepo.GetByIdAsync(pendingIds[0]))!;
+                var right = (await rightRepo.GetByIdAsync(pendingIds[1]))!;
+                var reviews = await Task.WhenAll(leftRepo.ReviewAsync(left, curatorUser.Id, true, null), rightRepo.ReviewAsync(right, curatorUser.Id, true, null));
+                Check(reviews.Count(result => result) == 1, "Concurrent reviews must detect the stale parent revision.");
+                Check(await db.ArtifactContentVersions.CountAsync(v => v.ArtifactContentId == frContent.Id && v.IsCurrent) == 1,
+                    "Concurrent review must leave exactly one current version.");
+            }
+            Check((await assetService.DeleteMediaAsync(seededArtifact.Id, mediaId, staffId, false)).StatusCode == 409,
+                "Archived versions must continue to protect their audio reference.");
+
+            var currentBeforeFailure = await db.ArtifactContentVersions.AsNoTracking().SingleAsync(v => v.ArtifactContentId == frContent.Id && v.IsCurrent);
+            var pendingForFailure = await db.ArtifactContentVersions.Where(v => v.ArtifactContentId == frContent.Id && v.Status == ContentStatuses.PendingReview).Select(v => v.Id).FirstAsync();
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE FUNCTION wf01_fail_publication() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN IF NEW."Status" = 'published' THEN RAISE EXCEPTION 'wf01 injected publish failure'; END IF; RETURN NEW; END $$;
+                CREATE TRIGGER wf01_publication_failure BEFORE UPDATE ON artifact_content_versions
+                FOR EACH ROW EXECUTE FUNCTION wf01_fail_publication();
+                """);
+            await using (var failDb = Open())
+            {
+                var failRepo = new ArtifactContentRepository(failDb);
+                try { await failRepo.ReviewAsync((await failRepo.GetByIdAsync(pendingForFailure))!, curatorUser.Id, true, null); throw new Exception("Expected publication failure"); }
+                catch (DbUpdateException) { }
+            }
+            Check(await db.ArtifactContentVersions.AnyAsync(v => v.Id == currentBeforeFailure.Id && v.IsCurrent && v.Status == ContentStatuses.Published),
+                "Failed publication must roll back archiving the prior current version.");
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER wf01_publication_failure ON artifact_content_versions; DROP FUNCTION wf01_fail_publication();");
+
+            var beforeScopeNotice = await db.Notifications.CountAsync();
+            var outsideArtifact = await db.Artifacts.FirstAsync(a => a.MuseumId == codeMuseum.Id && a.IsActive);
+            await new NotificationService(db).NotifyArtifactCuratorsAsync(outsideArtifact.Id, staffId, NotificationTypes.ContentSubmitted,
+                "Private artifact", "Private draft details");
+            Check(await db.Notifications.CountAsync() == beforeScopeNotice, "An artifact without assigned curators must not notify all curators.");
+
+            // A failed insert must keep the event; successful retry commits notification and
+            // event acknowledgement in the same transaction.
+            var worker = new ContentNotificationWorker(provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<ContentNotificationWorker>.Instance);
+            while (await worker.DispatchOneAsync(default)) { }
+            db.ContentNotificationEvents.Add(new() { VersionId = manualFr.Data!.Id, Kind = NotificationTypes.ContentApproved, ActorId = curatorUser.Id });
+            await db.SaveChangesAsync();
+            var notificationCount = await db.Notifications.CountAsync();
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE FUNCTION wf01_fail_notification() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'wf01 injected notification failure'; END $$;
+                CREATE TRIGGER wf01_notification_failure BEFORE INSERT ON notifications
+                FOR EACH ROW EXECUTE FUNCTION wf01_fail_notification();
+                """);
+            try { await worker.DispatchOneAsync(default); throw new Exception("Expected injected failure"); }
+            catch (DbUpdateException) { }
+            Check(await db.ContentNotificationEvents.CountAsync() == 1 && await db.Notifications.CountAsync() == notificationCount,
+                "Failed delivery must roll back notification writes and retain its event.");
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER wf01_notification_failure ON notifications; DROP FUNCTION wf01_fail_notification();");
+            Check(await worker.DispatchOneAsync(default), "Retained notification event must be retried.");
+            Check(await db.ContentNotificationEvents.CountAsync() == 0 && await db.Notifications.CountAsync() == notificationCount + 1,
+                "Retry must atomically save one notification and acknowledge its event.");
+            Check(!await worker.DispatchOneAsync(default), "Acknowledged notification must not be delivered twice.");
+            Console.WriteLine("PASS WF-01 database regressions: audio publication/deletion, concurrent retry/review, history >100, transactional notification retry.");
             Console.WriteLine("PASS [CD-06A/B & CD-07]: Narration thủ công đa ngôn ngữ, phiên bản & duyệt, upload/list/delete Media, upload/replace/delete 3D & kết nối Viewer dữ liệu thật.");
         }
         finally

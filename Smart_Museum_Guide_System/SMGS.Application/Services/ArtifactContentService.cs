@@ -5,13 +5,15 @@ using SMGS.Application.Interfaces;
 using SMGS.Domain.Constants;
 using SMGS.Domain.Entities;
 using SMGS.Domain.Interfaces;
+using Microsoft.Extensions.Logging;
 namespace SMGS.Application.Services;
 
 public class ArtifactContentService(
     IArtifactContentRepository repository,
     IArtifactRepository artifacts,
     ICommerceService? commerce = null,
-    INotificationPublisher? notifications = null) : IArtifactContentService
+    INotificationPublisher? notifications = null,
+    ILogger<ArtifactContentService>? logger = null) : IArtifactContentService
 {
     public async Task<ResponseDto<PaginatedResponseDto<ArtifactContentResponseDto>>> GetAllAsync(
         int? museumId, int? artifactId, string? status, int page, int pageSize, Guid? scopeUserId = null)
@@ -59,12 +61,8 @@ public class ArtifactContentService(
         var artifact = await artifacts.GetByIdAsync(artifactId);
         if (artifact == null)
             return ResponseDto<List<ArtifactContentResponseDto>>.Fail("Không tìm thấy hiện vật.", 404);
-        var (items, _) = await repository.GetPagedAsync(null, artifactId, null, 1, 100);
-        if (!string.IsNullOrWhiteSpace(languageCode))
-        {
-            var lang = languageCode.Trim().ToLowerInvariant();
-            items = items.Where(v => v.Content.LanguageCode == lang).ToList();
-        }
+        var items = await repository.GetHistoryAsync(artifactId,
+            string.IsNullOrWhiteSpace(languageCode) ? null : languageCode.Trim().ToLowerInvariant());
         var ordered = items
             .OrderBy(v => v.Content.LanguageCode)
             .ThenByDescending(v => v.VersionNo)
@@ -75,24 +73,36 @@ public class ArtifactContentService(
     public async Task<ResponseDto<ArtifactContentResponseDto>> SubmitAsync(int artifactId, SubmitArtifactContentRequestDto dto, Guid userId)
     {
         if (userId == Guid.Empty) return ResponseDto<ArtifactContentResponseDto>.Fail("Tài khoản không hợp lệ.", 401);
+        if (dto.SubmissionId == Guid.Empty) return ResponseDto<ArtifactContentResponseDto>.Fail("Mã lần gửi không hợp lệ. Vui lòng mở lại bản nháp.");
         if (string.IsNullOrWhiteSpace(dto.Title) || string.IsNullOrWhiteSpace(dto.Description) || string.IsNullOrWhiteSpace(dto.LanguageCode))
             return ResponseDto<ArtifactContentResponseDto>.Fail("Ngôn ngữ, tiêu đề và nội dung là bắt buộc.");
         var artifact = await artifacts.GetByIdAsync(artifactId);
         if (artifact is null) return ResponseDto<ArtifactContentResponseDto>.Fail("Không tìm thấy hiện vật.", 404);
         if (!artifact.IsActive) return ResponseDto<ArtifactContentResponseDto>.Fail("Hiện vật đã bị vô hiệu hóa.", 409);
+        if (dto.SubmissionId is Guid submissionId && await repository.FindSubmissionAsync(userId, submissionId) is { } existing)
+            return Replay(existing, artifactId, dto);
+        var audioUrl = string.IsNullOrWhiteSpace(dto.AudioUrl) ? null : dto.AudioUrl.Trim();
+        if (audioUrl is not null && !await repository.IsValidAudioAsync(artifactId, audioUrl))
+            return ResponseDto<ArtifactContentResponseDto>.Fail("Vui lòng chọn tệp âm thanh đã tải lên cho hiện vật này.");
         var version = new ArtifactContentVersion
         {
             Title = dto.Title.Trim(),
             Description = dto.Description.Trim(),
             NarrationText = string.IsNullOrWhiteSpace(dto.NarrationText) ? null : dto.NarrationText.Trim(),
-            AudioUrl = string.IsNullOrWhiteSpace(dto.AudioUrl) ? null : dto.AudioUrl.Trim(),
+            AudioUrl = audioUrl,
             IsAiGenerated = dto.IsAiGenerated,
-            CreatedBy = userId
+            CreatedBy = userId,
+            SubmissionId = dto.SubmissionId
         };
-        if (!await repository.CreateAsync(artifactId, dto.LanguageCode.Trim().ToLowerInvariant(), version)) return Conflict();
-        if (notifications is not null)
+        if (!await repository.CreateAsync(artifactId, dto.LanguageCode.Trim().ToLowerInvariant(), version))
         {
-            await notifications.NotifyArtifactCuratorsAsync(
+            if (dto.SubmissionId is Guid retryId && await repository.FindSubmissionAsync(userId, retryId) is { } saved)
+                return Replay(saved, artifactId, dto);
+            return Conflict();
+        }
+        if (notifications is not null && !repository.DefersNotifications)
+        {
+            await NotifySafelyAsync(() => notifications.NotifyArtifactCuratorsAsync(
                 artifactId,
                 userId,
                 NotificationTypes.ContentSubmitted,
@@ -100,7 +110,7 @@ public class ArtifactContentService(
                 $"Phiên bản v{version.VersionNo} ({version.Content.LanguageCode.ToUpperInvariant()}) của hiện vật \"{artifact.Name}\" vừa được gửi chờ Curator phê duyệt.",
                 NotificationReferenceTypes.ArtifactContent,
                 version.Id.ToString(),
-                $"/artifact-contents/{version.Id}");
+                $"/artifact-contents/{version.Id}"), version.Id);
         }
         var message = dto.IsAiGenerated
             ? "Đã gửi nội dung AI chờ Curator duyệt."
@@ -116,7 +126,7 @@ public class ArtifactContentService(
         if (!version.Content.Artifact.IsActive) return ResponseDto<ArtifactContentResponseDto>.Fail("Hiện vật đã bị vô hiệu hóa.", 409);
         if (!approve && string.IsNullOrWhiteSpace(dto.Note)) return ResponseDto<ArtifactContentResponseDto>.Fail("Vui lòng nhập lý do từ chối.");
         if (!await repository.ReviewAsync(version, userId, approve, dto.Note?.Trim())) return Conflict();
-        if (notifications is not null && version.CreatedBy != Guid.Empty && version.CreatedBy != userId)
+        if (notifications is not null && !repository.DefersNotifications && version.CreatedBy != Guid.Empty && version.CreatedBy != userId)
         {
             var artifactName = version.Content.Artifact.Name;
             var lang = version.Content.LanguageCode.ToUpperInvariant();
@@ -127,7 +137,7 @@ public class ArtifactContentService(
             var body = approve
                 ? $"Phiên bản v{version.VersionNo} ({lang}) của hiện vật \"{artifactName}\" đã được phê duyệt và xuất bản."
                 : $"Phiên bản v{version.VersionNo} ({lang}) của hiện vật \"{artifactName}\" đã bị từ chối. Lý do: {version.ReviewNote}";
-            await notifications.NotifyUserAsync(
+            await NotifySafelyAsync(() => notifications.NotifyUserAsync(
                 version.CreatedBy,
                 type,
                 title,
@@ -135,9 +145,29 @@ public class ArtifactContentService(
                 NotificationReferenceTypes.ArtifactContent,
                 version.Id.ToString(),
                 $"/artifacts/{version.Content.ArtifactId}/contents/versions",
-                version.Content.Artifact.MuseumId);
+                version.Content.Artifact.MuseumId), version.Id);
         }
         return ResponseDto<ArtifactContentResponseDto>.Success(Map(version), approve ? "Đã duyệt và xuất bản nội dung." : "Đã từ chối nội dung.");
+    }
+    private async Task NotifySafelyAsync(Func<Task> send, int versionId)
+    {
+        try { await send(); }
+        catch (Exception ex)
+        {
+            // The content transaction is already committed. Never report a failed submission
+            // or invite cleanup of audio that is now referenced by a saved version.
+            logger?.LogError(ex, "Content version {VersionId} committed but notification delivery failed", versionId);
+        }
+    }
+    private static ResponseDto<ArtifactContentResponseDto> Replay(ArtifactContentVersion existing, int artifactId, SubmitArtifactContentRequestDto dto)
+    {
+        static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        if (existing.Content.ArtifactId != artifactId || existing.Content.LanguageCode != dto.LanguageCode.Trim().ToLowerInvariant()
+            || existing.Title != dto.Title.Trim() || existing.Description != dto.Description.Trim()
+            || existing.NarrationText != Clean(dto.NarrationText) || existing.AudioUrl != Clean(dto.AudioUrl)
+            || existing.IsAiGenerated != dto.IsAiGenerated)
+            return ResponseDto<ArtifactContentResponseDto>.Fail("Lần gửi này đã lưu nội dung khác. Vui lòng kiểm tra lịch sử hoặc tạo lần gửi mới.", 409);
+        return ResponseDto<ArtifactContentResponseDto>.Success(Map(existing), "Bản thảo đã được lưu trước đó.");
     }
     private static ResponseDto<ArtifactContentResponseDto> Missing() => ResponseDto<ArtifactContentResponseDto>.Fail("Không tìm thấy nội dung.", 404);
     private static ResponseDto<ArtifactContentResponseDto> Conflict() => ResponseDto<ArtifactContentResponseDto>.Fail("Nội dung đã thay đổi hoặc không còn chờ duyệt. Vui lòng tải lại.", 409);

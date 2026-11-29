@@ -5,12 +5,14 @@ using SMGS.Application.Interfaces;
 using SMGS.Domain.Constants;
 using SMGS.Domain.Entities;
 using SMGS.Infrastructure.Data;
+using Microsoft.Extensions.Logging;
 
 namespace SMGS.Infrastructure.Services;
 
 public class NotificationService(
     ApplicationDbContext db,
-    INotificationRealtimeDispatcher? realtime = null) : INotificationService, INotificationPublisher
+    INotificationRealtimeDispatcher? realtime = null,
+    ILogger<NotificationService>? logger = null) : INotificationService, INotificationPublisher
 {
     public async Task<ResponseDto<PaginatedResponseDto<NotificationResponseDto>>> GetMyNotificationsAsync(
         Guid userId, bool? unreadOnly, string? type, int page, int pageSize)
@@ -167,20 +169,12 @@ public class NotificationService(
                                           || a.ArtifactId == artifact.Id)
                                 select u.Id).Distinct().ToListAsync();
 
-        // 2. Fallback: Nếu Curator chưa được gán StaffAssignment cụ thể (ví dụ chỉ chạy --seed tạo tài khoản
-        // hoặc Admin tạo Curator mới nhưng chưa gán scope), gửi cho tất cả Curator đang hoạt động trong hệ thống
+        // No assigned curator means no recipient. Never disclose artifact details across scopes.
         if (curatorIds.Count == 0)
         {
-            curatorIds = await (from ur in db.UserRoles.AsNoTracking()
-                                join r in db.Roles.AsNoTracking() on ur.RoleId equals r.Id
-                                join u in db.Users.AsNoTracking() on ur.UserId equals u.Id
-                                where r.Name == RoleNames.Curator
-                                      && u.IsActive
-                                      && u.Id != excludeUserId
-                                select u.Id).Distinct().ToListAsync();
+            logger?.LogWarning("No assigned curator for artifact {ArtifactId}; content notification has no scoped recipient", artifactId);
+            return;
         }
-
-        if (curatorIds.Count == 0) return;
         await CreateAndDispatchAsync(curatorIds, type, title, body, referenceType, referenceId, actionUrl, artifact.MuseumId);
     }
 

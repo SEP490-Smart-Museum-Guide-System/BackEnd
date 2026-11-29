@@ -23,6 +23,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<WalletTransaction> WalletTransactions => Set<WalletTransaction>();
     public DbSet<ArtifactContent> ArtifactContents => Set<ArtifactContent>();
     public DbSet<ArtifactContentVersion> ArtifactContentVersions => Set<ArtifactContentVersion>();
+    public DbSet<ContentNotificationEvent> ContentNotificationEvents => Set<ContentNotificationEvent>();
     public DbSet<Artifact> Artifacts => Set<Artifact>();
     public DbSet<Topic> Topics => Set<Topic>();
     public DbSet<ArtifactTopic> ArtifactTopics => Set<ArtifactTopic>();
@@ -188,6 +189,13 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.HasIndex(e => new { e.ArtifactId, e.LanguageCode }).IsUnique();
             entity.HasOne(e => e.Artifact).WithMany().HasForeignKey(e => e.ArtifactId).OnDelete(DeleteBehavior.Restrict);
         });
+        builder.Entity<ContentNotificationEvent>(entity =>
+        {
+            entity.ToTable("content_notification_events");
+            entity.Property(e => e.Id).UseIdentityAlwaysColumn();
+            entity.Property(e => e.Kind).HasMaxLength(50).IsRequired();
+            entity.HasOne(e => e.Version).WithMany().HasForeignKey(e => e.VersionId).OnDelete(DeleteBehavior.Restrict);
+        });
         builder.Entity<ArtifactContentVersion>(entity =>
         {
             entity.ToTable("artifact_content_versions");
@@ -199,6 +207,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.Property(e => e.Status).IsRequired().HasMaxLength(30).IsConcurrencyToken();
             entity.Property(e => e.ReviewNote).HasMaxLength(2000);
             entity.HasIndex(e => new { e.ArtifactContentId, e.VersionNo }).IsUnique();
+            entity.HasIndex(e => new { e.CreatedBy, e.SubmissionId }).IsUnique();
             entity.HasIndex(e => e.ArtifactContentId).IsUnique().HasFilter("\"IsCurrent\" = TRUE");
             entity.HasOne(e => e.Content).WithMany(c => c.Versions).HasForeignKey(e => e.ArtifactContentId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.CreatedBy).OnDelete(DeleteBehavior.Restrict);

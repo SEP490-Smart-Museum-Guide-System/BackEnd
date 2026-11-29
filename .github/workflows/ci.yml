@@ -16,6 +16,20 @@ jobs:
   build-and-check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: wf01_test
+          POSTGRES_PASSWORD: wf01_test
+          POSTGRES_DB: wf01_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wf01_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -46,6 +60,12 @@ jobs:
             echo "Running ${project}"
             dotnet run --configuration Release --project "${tests_dir}/${project}/${project}.csproj"
           done
+
+      - name: Run WF-01 database regressions
+        env:
+          # Only the ephemeral CI service; never fall back to the application database.
+          SMGS_TEST_CONNECTION: Host=127.0.0.1;Port=5432;Database=wf01_test;Username=wf01_test;Password=wf01_test
+        run: dotnet run --configuration Release --project Smart_Museum_Guide_System/tests/SMGS.ContentChecks/SMGS.ContentChecks.csproj -- --database
 
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

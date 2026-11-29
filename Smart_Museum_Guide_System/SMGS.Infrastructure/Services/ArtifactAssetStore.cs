@@ -40,6 +40,7 @@ public class ArtifactAssetStore(IConfiguration configuration, IServiceProvider? 
             throw new ArgumentException($"Loại media '{requestedMediaType}' không khớp với đuôi file '{ext}'.");
 
         if (spec.MediaType == "image") MediaValidation.Image(bytes, ext);
+        else MediaValidation.AudioVideo(bytes, ext);
         return (spec.MediaType, spec.ContentType, ext);
     }
 

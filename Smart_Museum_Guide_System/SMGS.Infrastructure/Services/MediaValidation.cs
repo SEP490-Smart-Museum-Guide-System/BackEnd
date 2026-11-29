@@ -7,6 +7,122 @@ namespace SMGS.Infrastructure.Services;
 
 public static class MediaValidation
 {
+    public static void AudioVideo(byte[] bytes, string extension)
+    {
+        var data = bytes.AsSpan();
+        bool valid = extension switch
+        {
+            ".wav" => ValidWave(data),
+            ".mp3" => ValidMp3(data),
+            ".ogg" => ValidOgg(data),
+            ".m4a" or ".mp4" => ValidMp4(data),
+            ".webm" => data.Length > 32 && data[..4].SequenceEqual(new byte[] { 0x1a, 0x45, 0xdf, 0xa3 })
+                && data[..Math.Min(4096, data.Length)].IndexOf("webm"u8) >= 0
+                && data[..Math.Min(4096, data.Length)].IndexOf(new byte[] { 0x18, 0x53, 0x80, 0x67 }) >= 0,
+            _ => false
+        };
+        if (!valid) throw new ArgumentException("Tệp âm thanh hoặc video bị hỏng, chưa đầy đủ hoặc không đúng định dạng.");
+    }
+
+    private static bool ValidWave(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 44 || !data[..4].SequenceEqual("RIFF"u8) || !data.Slice(8, 4).SequenceEqual("WAVE"u8)
+            || BinaryPrimitives.ReadUInt32LittleEndian(data[4..]) != data.Length - 8) return false;
+        bool format = false, samples = false;
+        for (int offset = 12; offset < data.Length;)
+        {
+            if (data.Length - offset < 8) return false;
+            var size = BinaryPrimitives.ReadUInt32LittleEndian(data[(offset + 4)..]);
+            if (size > data.Length - offset - 8) return false;
+            if (data.Slice(offset, 4).SequenceEqual("fmt "u8))
+            {
+                if (size < 16) return false;
+                var fmt = data[(offset + 8)..];
+                format = BinaryPrimitives.ReadUInt16LittleEndian(fmt) is 1 or 3 or 0xfffe
+                    && BinaryPrimitives.ReadUInt16LittleEndian(fmt[2..]) > 0
+                    && BinaryPrimitives.ReadUInt32LittleEndian(fmt[4..]) > 0
+                    && BinaryPrimitives.ReadUInt16LittleEndian(fmt[12..]) > 0;
+            }
+            if (data.Slice(offset, 4).SequenceEqual("data"u8)) samples = size > 0;
+            offset += 8 + (int)size + (int)(size % 2);
+            if (offset > data.Length) return false;
+        }
+        return format && samples;
+    }
+
+    private static bool ValidMp3(ReadOnlySpan<byte> data)
+    {
+        int offset = 0, frames = 0;
+        if (data.Length >= 10 && data[..3].SequenceEqual("ID3"u8))
+        {
+            if ((data[6] | data[7] | data[8] | data[9]) >= 128) return false;
+            offset = 10 + (data[6] << 21 | data[7] << 14 | data[8] << 7 | data[9]);
+            if ((data[5] & 0x10) != 0) offset += 10;
+        }
+        int[] rates = [44100, 48000, 32000];
+        int[] mpeg1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+        int[] mpeg2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+        while (offset < data.Length)
+        {
+            if (data.Length - offset == 128 && data.Slice(offset, 3).SequenceEqual("TAG"u8)) return frames > 0;
+            if (data.Length - offset < 4) return false;
+            var h = data[offset..];
+            var version = (h[1] >> 3) & 3;
+            var rateIndex = (h[2] >> 2) & 3;
+            var bitIndex = h[2] >> 4;
+            if (h[0] != 255 || (h[1] & 0xe0) != 0xe0 || version == 1 || (h[1] & 6) != 2
+                || rateIndex == 3 || bitIndex is 0 or 15) return false;
+            var rate = rates[rateIndex] / (version == 3 ? 1 : version == 2 ? 2 : 4);
+            var size = (version == 3 ? 144 : 72) * (version == 3 ? mpeg1[bitIndex] : mpeg2[bitIndex]) * 1000 / rate + ((h[2] >> 1) & 1);
+            if (size < 4 || size > data.Length - offset) return false;
+            offset += size; frames++;
+        }
+        return frames > 0;
+    }
+
+    private static bool ValidOgg(ReadOnlySpan<byte> data)
+    {
+        int offset = 0, pages = 0;
+        while (offset < data.Length)
+        {
+            if (data.Length - offset < 27 || !data.Slice(offset, 4).SequenceEqual("OggS"u8) || data[offset + 4] != 0) return false;
+            int segments = data[offset + 26], size = 0;
+            if (data.Length - offset < 27 + segments) return false;
+            for (int i = 0; i < segments; i++) size += data[offset + 27 + i];
+            if (size == 0 || size > data.Length - offset - 27 - segments) return false;
+            if (pages == 0)
+            {
+                var packet = data.Slice(offset + 27 + segments, size);
+                if (!packet.StartsWith("OpusHead"u8) && !(packet.Length >= 7 && packet[0] == 1 && packet.Slice(1, 6).SequenceEqual("vorbis"u8))) return false;
+            }
+            offset += 27 + segments + size; pages++;
+        }
+        return pages > 0;
+    }
+
+    private static bool ValidMp4(ReadOnlySpan<byte> data)
+    {
+        int offset = 0; bool type = false, movie = false, payload = false;
+        while (offset < data.Length)
+        {
+            if (data.Length - offset < 8) return false;
+            ulong size = BinaryPrimitives.ReadUInt32BigEndian(data[offset..]);
+            int header = 8;
+            if (size == 1)
+            {
+                if (data.Length - offset < 16) return false;
+                size = BinaryPrimitives.ReadUInt64BigEndian(data[(offset + 8)..]); header = 16;
+            }
+            if (size == 0) size = (ulong)(data.Length - offset);
+            if (size < (ulong)header || size > (ulong)(data.Length - offset)) return false;
+            var name = data.Slice(offset + 4, 4);
+            type |= name.SequenceEqual("ftyp"u8) && size >= 16;
+            movie |= name.SequenceEqual("moov"u8) && size > (ulong)header;
+            payload |= name.SequenceEqual("mdat"u8) && size > (ulong)header;
+            offset += (int)size;
+        }
+        return type && movie && payload;
+    }
     public static long Limit(IConfiguration config, string category, long defaultMb) =>
         Math.Clamp(config.GetValue<long?>($"MediaLimits:{category}Mb") ?? defaultMb, 1, defaultMb) * 1024 * 1024;
 

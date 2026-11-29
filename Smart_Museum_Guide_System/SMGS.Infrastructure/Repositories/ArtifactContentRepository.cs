@@ -8,6 +8,7 @@ namespace SMGS.Infrastructure.Repositories;
 
 public class ArtifactContentRepository(ApplicationDbContext db) : IArtifactContentRepository
 {
+    public bool DefersNotifications => true;
     private IQueryable<ArtifactContentVersion> Query => db.ArtifactContentVersions.Include(v => v.Content)
         .ThenInclude(c => c.Artifact).ThenInclude(a => a.Translations);
     public async Task<(List<ArtifactContentVersion> Items, int TotalCount)> GetPagedAsync(int? museumId, int? artifactId, string? status, int page, int pageSize, Guid? scopeUserId = null)
@@ -25,11 +26,29 @@ public class ArtifactContentRepository(ApplicationDbContext db) : IArtifactConte
         return (await query.OrderByDescending(v => v.CreatedAt).ThenByDescending(v => v.Id).Skip((int)Math.Min((long)(page - 1) * pageSize, int.MaxValue)).Take(pageSize).ToListAsync(), count);
     }
     public Task<ArtifactContentVersion?> GetByIdAsync(int id) => Query.FirstOrDefaultAsync(v => v.Id == id);
+    public Task<ArtifactContentVersion?> FindSubmissionAsync(Guid userId, Guid submissionId) => Query.AsNoTracking()
+        .SingleOrDefaultAsync(v => v.CreatedBy == userId && v.SubmissionId == submissionId);
+    public Task<List<ArtifactContentVersion>> GetHistoryAsync(int artifactId, string? languageCode) => Query.AsNoTracking()
+        .Where(v => v.Content.ArtifactId == artifactId && (languageCode == null || v.Content.LanguageCode == languageCode))
+        .OrderBy(v => v.Content.LanguageCode).ThenByDescending(v => v.VersionNo).ToListAsync();
+
+    public Task<bool> IsValidAudioAsync(int artifactId, string audioUrl) =>
+        ContentAudio.TryGetMediaId(audioUrl, artifactId, out var mediaId)
+            ? db.ArtifactMedias.AnyAsync(m => m.Id == mediaId && m.ArtifactId == artifactId && m.MediaType == "audio")
+            : Task.FromResult(false);
     public Task<ArtifactContentVersion?> GetPublishedAsync(int artifactId, string languageCode) => Query.AsNoTracking()
         .FirstOrDefaultAsync(v => v.Content.ArtifactId == artifactId && v.Content.LanguageCode == languageCode
             && v.IsCurrent && v.Status == ContentStatuses.Published && v.Content.Artifact.IsActive);
     public async Task<bool> CreateAsync(int artifactId, string languageCode, ArtifactContentVersion version)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        // Serialize attaching and deleting an audio record so references cannot become dangling.
+        if (version.AudioUrl is not null)
+        {
+            if (!ContentAudio.TryGetMediaId(version.AudioUrl, artifactId, out var mediaId)) return false;
+            var audio = await db.ArtifactMedias.FromSqlInterpolated($"SELECT * FROM artifact_medias WHERE \"Id\" = {mediaId} FOR UPDATE").SingleOrDefaultAsync();
+            if (audio is null || audio.ArtifactId != artifactId || audio.MediaType != "audio") return false;
+        }
         var content = await db.ArtifactContents.Include(c => c.Artifact).Include(c => c.Versions)
             .FirstOrDefaultAsync(c => c.ArtifactId == artifactId && c.LanguageCode == languageCode);
         if (content is null)
@@ -42,7 +61,10 @@ public class ArtifactContentRepository(ApplicationDbContext db) : IArtifactConte
         version.Content = content;
         content.Revision = Guid.NewGuid();
         db.ArtifactContentVersions.Add(version);
-        return await SaveAsync();
+        db.ContentNotificationEvents.Add(new() { Version = version, Kind = NotificationTypes.ContentSubmitted, ActorId = version.CreatedBy });
+        if (!await SaveAsync()) return false;
+        await transaction.CommitAsync();
+        return true;
     }
     public async Task<bool> ReviewAsync(ArtifactContentVersion version, Guid reviewerId, bool approve, string? note)
     {
@@ -65,6 +87,8 @@ public class ArtifactContentRepository(ApplicationDbContext db) : IArtifactConte
             version.ReviewedAt = DateTime.UtcNow;
             version.ReviewNote = note;
             version.PublishedAt = approve ? version.ReviewedAt : null;
+            db.ContentNotificationEvents.Add(new() { Version = version,
+                Kind = approve ? NotificationTypes.ContentApproved : NotificationTypes.ContentRejected, ActorId = reviewerId });
             await db.SaveChangesAsync();
             await transaction.CommitAsync();
             return true;
