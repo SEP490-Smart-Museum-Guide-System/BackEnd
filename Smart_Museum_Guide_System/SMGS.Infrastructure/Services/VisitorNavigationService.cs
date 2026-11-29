@@ -29,7 +29,16 @@ public class VisitorNavigationService(ApplicationDbContext db, IVisitProgressSer
         var json = await db.IndoorMaps.Where(m => m.Id == mapId && m.MuseumId == visit.MuseumId && db.Museums.Any(a => a.Id == m.MuseumId && a.IsActive))
             .Select(m => m.PublishedJson).SingleOrDefaultAsync();
         if (json is null) throw new ExperienceException("Chưa có sơ đồ được xuất bản.", 404);
-        var map = JsonSerializer.Deserialize<MapDocument>(json) ?? throw new ExperienceException("Sơ đồ không hợp lệ.", 409);
+        MapDocument? map;
+        try
+        {
+            map = JsonSerializer.Deserialize<MapDocument>(json);
+        }
+        catch (JsonException)
+        {
+            throw new ExperienceException("Sơ đồ hiện không khả dụng. Vui lòng liên hệ nhân viên bảo tàng.", 409);
+        }
+        if (map is null) throw new ExperienceException("Sơ đồ không hợp lệ.", 409);
         var starts = map.Markers.Where(m => m.IsActive && m.ArtifactId == location.ArtifactId && m.NodeId != null).ToList();
         var ends = map.Markers.Where(m => m.IsActive && m.ArtifactId == target && m.NodeId != null).ToList();
         if (starts.Count != 1 || ends.Count != 1) throw new ExperienceException("Hai hiện vật phải có vị trí duy nhất trên cùng sơ đồ đã xuất bản.", 422);

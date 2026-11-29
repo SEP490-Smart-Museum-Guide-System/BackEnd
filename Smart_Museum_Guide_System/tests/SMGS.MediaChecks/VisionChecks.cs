@@ -9,10 +9,12 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using SMGS.API.Controllers;
 using SMGS.Application.DTOs.Common;
+using SMGS.Application.DTOs.Experience;
 using SMGS.Application.Interfaces;
 using SMGS.Domain.Constants;
 using SMGS.Domain.Entities;
 using SMGS.Infrastructure.Data;
+using SMGS.Infrastructure.Services;
 
 static class VisionChecks
 {
@@ -27,7 +29,8 @@ static class VisionChecks
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
             ["AiVision:BaseUrl"] = "https://vision.test", ["AiVision:ServiceKey"] = "test-server-key"
         }).Build();
-        var controller = new ArtifactVisionController(scope, db, http, config) {
+        var recorder = new VisionRecognitionRecorder();
+        var controller = new ArtifactVisionController(scope, db, http, config, recorder) {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
         IFormFile Photo() => new FormFile(new MemoryStream([1, 2, 3]), 0, 3, "image", "photo.jpg");
@@ -54,12 +57,33 @@ static class VisionChecks
             });
         }
         await db.SaveChangesAsync();
+        var recognition = new RecognitionService(db, null!, null!, null!, TimeProvider.System, null!);
+        try
+        {
+            await recognition.RecordQrAsync(new ScanQrRequest("test", null, Guid.NewGuid(), "image"), Guid.NewGuid());
+            throw new Exception("An image recognition must be confirmed by Vision.");
+        }
+        catch (ExperienceException e) when (e.StatusCode == 400) { }
+        http.Json = "{\"matched\":true,\"artifactId\":\"invalid\",\"candidates\":[]}";
+        Check(await controller.Recognize(Photo()) is ObjectResult { StatusCode: 502 }, "invalid Vision field type is a gateway error");
         http.Json = "{\"matched\":true,\"artifactId\":8,\"similarity\":0.99,\"candidates\":[{\"artifactId\":8,\"similarity\":0.99},{\"artifactId\":7,\"similarity\":0.8}]}";
         var result = (OkObjectResult)await controller.Recognize(Photo());
         var data = ((ResponseDto<JsonObject>)result.Value!).Data!;
         Check(http.ArtifactIds == "[7]", "only active published artifacts in active museums enter search scope");
         Check(data["matched"]!.GetValue<bool>() == false && data["artifactId"] == null, "older AI cannot return draft match");
         Check(data["candidates"]!.AsArray().Count == 1 && data["candidates"]![0]!["artifactId"]!.GetValue<int>() == 7, "private candidates filtered defensively");
+        var visitor = Guid.NewGuid();
+        var requestId = Guid.NewGuid();
+        Check(await controller.Recognize(Photo(), requestId: requestId) is ForbidResult, "non-visitors cannot record progress");
+        controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, visitor.ToString()), new Claim(ClaimTypes.Role, RoleNames.Visitor)], "test"));
+        await controller.Recognize(Photo(), requestId: requestId);
+        Check(recorder.Recorded is null, "a rejected winner cannot record progress");
+        http.Json = "{\"matched\":true,\"artifactId\":7,\"candidates\":[{\"artifactId\":7}]}";
+        var recordedResult = (OkObjectResult)await controller.Recognize(Photo(), requestId: requestId);
+        Check(recorder.Recorded == (7, requestId, visitor), "Vision records the verified winner for the signed-in visitor");
+        Check(((ResponseDto<JsonObject>)recordedResult.Value!).Data!["recording"]?["visitId"]?.GetValue<int>() == 2,
+            "Vision returns the recorded visit to the client");
         var calls = http.Calls;
         Check(await controller.Recognize(Photo(), museumId: 999) is OkObjectResult && http.Calls == calls, "empty museum never calls global AI index");
         Check(await controller.Recognize(Photo(), topK: 11) is ObjectResult { StatusCode: 422 }, "invalid top K denied");
@@ -68,6 +92,21 @@ static class VisionChecks
             Check(typeof(ArtifactVisionController).GetMethod(name)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff, "reference mutations restricted to staff");
         Console.WriteLine("PASS: Vision JWT gateway, staff assignment, internal key handling, published catalog scope and private result filtering.");
     }
+}
+
+class VisionRecognitionRecorder : IRecognitionService
+{
+    public (int, Guid, Guid)? Recorded { get; private set; }
+
+    public Task<ScanResult> RecordImageAsync(int artifactId, Guid requestId, Guid user)
+    {
+        Recorded = (artifactId, requestId, user);
+        return Task.FromResult(new ScanResult(1, artifactId, 2, DateTime.UtcNow));
+    }
+
+    public Task<ScanResult> RecordQrAsync(ScanQrRequest request, Guid user) => throw new NotSupportedException();
+    public Task<ArtifactCollectionDto> GetCollectionAsync(Guid user, int? museumId, int page, int pageSize) => throw new NotSupportedException();
+    public Task<IReadOnlyList<RecognitionHistory>> GetHistoryAsync(Guid user, int page, int pageSize) => throw new NotSupportedException();
 }
 
 class VisionHttp : HttpMessageHandler, IHttpClientFactory

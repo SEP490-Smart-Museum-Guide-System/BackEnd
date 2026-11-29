@@ -191,6 +191,9 @@ try {
     await Run(async db => { await Rewards(db).SetRatesAsync(new(3, 5, 31)); return true; });
     var tourBadge = await Run(db => Rewards(db).CreateBadgeAsync(new("TOUR_1", "Tour", museum.Id, "tours_completed", 1)));
     var completed = await Run(db => new VisitProgressService(db, clock, Rewards(db)).CompleteTourAsync(visitor, visit.Id));
+    var retriedCompletion = await Run(db => new VisitProgressService(db, clock, Rewards(db)).CompleteTourAsync(visitor, visit.Id));
+    Check(retriedCompletion.Status == VisitStatus.Completed && retriedCompletion.CompletedAt == completed.CompletedAt
+        && retriedCompletion.PointsAwarded == 0, "Completion retry returns the committed visit without awarding again");
     Check(completed.Status == VisitStatus.Completed && completed.PointsAwarded == 31 &&
         completed.NewBadges.Any(b => b.Id == tourBadge.Id), "First tour grants configured points and badge");
     Check(await setup.Set<UserBadge>().CountAsync(x => x.UserId == visitor && x.BadgeId == badge.Id) == 1, "One badge grant");
