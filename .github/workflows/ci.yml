@@ -79,6 +79,13 @@ jobs:
             --idempotent --no-transactions --no-build --configuration Release \
             --project "$root/SMGS.Infrastructure" --startup-project "$root/SMGS.API" \
             --output release/migrate.sql
+          # EC2 prepends session SQL before streaming this file, so a UTF-8 BOM
+          # would appear inside the SQL stream. Keep baseline-only packages nonempty.
+          LC_ALL=C sed '1s/^\xEF\xBB\xBF//' release/migrate.sql > release/migrate.normalized.sql
+          if ! LC_ALL=C grep -q '[^[:space:]]' release/migrate.normalized.sql; then
+            printf '%s\n' '-- No database migrations after the deployment baseline.' > release/migrate.normalized.sql
+          fi
+          mv release/migrate.normalized.sql release/migrate.sql
           dotnet publish "$root/SMGS.API" -c Release -r linux-x64 --self-contained -o release/app
           rm -f release/app/appsettings*.json
           tar -czf "$RUNNER_TEMP/backend.tar.gz" -C release app migrate.sql
