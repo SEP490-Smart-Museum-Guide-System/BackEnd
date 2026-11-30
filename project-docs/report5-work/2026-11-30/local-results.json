@@ -1,0 +1,68 @@
+[
+  {
+    "Suite": "Auth",
+    "ExitCode": 0,
+    "Seconds": 7.96,
+    "Log": "project-docs/report5-work/2026-11-30/local-Auth.log"
+  },
+  {
+    "Suite": "Discovery",
+    "ExitCode": 0,
+    "Seconds": 1.82,
+    "Log": "project-docs/report5-work/2026-11-30/local-Discovery.log"
+  },
+  {
+    "Suite": "Content",
+    "ExitCode": 0,
+    "Seconds": 1.84,
+    "Log": "project-docs/report5-work/2026-11-30/local-Content.log"
+  },
+  {
+    "Suite": "Experience",
+    "ExitCode": 0,
+    "Seconds": 4.22,
+    "Log": "project-docs/report5-work/2026-11-30/local-Experience.log"
+  },
+  {
+    "Suite": "Commerce",
+    "ExitCode": 0,
+    "Seconds": 2.98,
+    "Log": "project-docs/report5-work/2026-11-30/local-Commerce.log"
+  },
+  {
+    "Suite": "Feedback",
+    "ExitCode": 0,
+    "Seconds": 1.52,
+    "Log": "project-docs/report5-work/2026-11-30/local-Feedback.log"
+  },
+  {
+    "Suite": "IndoorMap",
+    "ExitCode": 0,
+    "Seconds": 2.29,
+    "Log": "project-docs/report5-work/2026-11-30/local-IndoorMap.log"
+  },
+  {
+    "Suite": "Media",
+    "ExitCode": 0,
+    "Seconds": 7.61,
+    "Log": "project-docs/report5-work/2026-11-30/local-Media.log"
+  },
+  {
+    "Suite": "MuseumImage",
+    "ExitCode": 0,
+    "Seconds": 9.78,
+    "Log": "project-docs/report5-work/2026-11-30/local-MuseumImage.log"
+  },
+  {
+    "Suite": "Guide",
+    "ExitCode": 0,
+    "Seconds": 8.44,
+    "Log": "project-docs/report5-work/2026-11-30/local-Guide.log"
+  },
+  {
+    "Suite": "Tour",
+    "ExitCode": 0,
+    "Seconds": 3.5,
+    "Log": "project-docs/report5-work/2026-11-30/local-Tour.log"
+  }
+]

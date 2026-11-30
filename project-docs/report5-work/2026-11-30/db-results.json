@@ -1,0 +1,90 @@
+[
+  {
+    "Suite": "Auth",
+    "Args": [
+      "--database"
+    ],
+    "ExitCode": 0,
+    "Seconds": 11.05,
+    "Log": "project-docs/report5-work/2026-11-30/db-Auth.log"
+  },
+  {
+    "Suite": "Discovery",
+    "Args": [
+      "--database"
+    ],
+    "ExitCode": 0,
+    "Seconds": 13.56,
+    "Log": "project-docs/report5-work/2026-11-30/db-Discovery.log"
+  },
+  {
+    "Suite": "Content",
+    "Args": [
+      "--database"
+    ],
+    "ExitCode": -532462766,
+    "Seconds": 12.29,
+    "Log": "project-docs/report5-work/2026-11-30/db-Content.log"
+  },
+  {
+    "Suite": "Experience",
+    "Args": [
+      "--database"
+    ],
+    "ExitCode": 0,
+    "Seconds": 21.41,
+    "Log": "project-docs/report5-work/2026-11-30/db-Experience.log"
+  },
+  {
+    "Suite": "Commerce",
+    "Args": [
+      "--database",
+      "--vouchers"
+    ],
+    "ExitCode": 0,
+    "Seconds": 10.06,
+    "Log": "project-docs/report5-work/2026-11-30/db-Commerce.log"
+  },
+  {
+    "Suite": "Feedback",
+    "Args": [
+      "--database"
+    ],
+    "ExitCode": 0,
+    "Seconds": 11.55,
+    "Log": "project-docs/report5-work/2026-11-30/db-Feedback.log"
+  },
+  {
+    "Suite": "IndoorMap",
+    "Args": [
+      "--database",
+      "--assignments"
+    ],
+    "ExitCode": -532462766,
+    "Seconds": 32.81,
+    "Log": "project-docs/report5-work/2026-11-30/db-IndoorMap.log"
+  },
+  {
+    "Suite": "Tour",
+    "Args": [
+      "--database"
+    ],
+    "ExitCode": 0,
+    "Seconds": 14.34,
+    "Log": "project-docs/report5-work/2026-11-30/db-Tour.log"
+  },
+  {
+    "Suite": "Presence",
+    "Args": [],
+    "ExitCode": 1,
+    "Seconds": 1.13,
+    "Log": "project-docs/report5-work/2026-11-30/db-Presence.log"
+  },
+  {
+    "Suite": "Seed",
+    "Args": [],
+    "ExitCode": 1,
+    "Seconds": 1.08,
+    "Log": "project-docs/report5-work/2026-11-30/db-Seed.log"
+  }
+]
