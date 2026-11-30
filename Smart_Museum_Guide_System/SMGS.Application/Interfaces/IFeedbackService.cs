@@ -44,7 +44,7 @@ public interface IComplaintService
 
     // System Staff
     Task<ResponseDto<PaginatedResponseDto<ComplaintResponseDto>>> GetAllAsync(
-        string? status, Guid? assignedTo, int page, int pageSize);
+        string? status, Guid? assignedTo, int page, int pageSize, DateTime? from = null, DateTime? to = null);
     Task<ResponseDto<ComplaintResponseDto>> GetByIdAsync(int id);
     Task<ResponseDto<ComplaintResponseDto>> AssignToMeAsync(int id, Guid staffId);
     Task<ResponseDto<ComplaintResponseDto>> UpdateStatusAsync(int id, Guid staffId, UpdateComplaintStatusRequestDto dto);

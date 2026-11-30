@@ -19,6 +19,9 @@ public sealed class VisitorSpeechRequest
 
     [Required, RegularExpression("^(vi|en|vi-VN|en-US)$")]
     public string Language { get; set; } = "vi-VN";
+
+    public int? MuseumId { get; set; }
+    public int? ArtifactId { get; set; }
 }
 
 [ApiController]
@@ -42,7 +45,7 @@ public sealed class VisitorSpeechController(IArtifactSpeech speech, IAiMonitorin
             var audio = await speech.GenerateAsync(request.Text.Trim(), cancellationToken, language);
             if (monitoring is not null)
                 await monitoring.RecordEventAsync(new RecordAiEventRequest(
-                    AiServiceNames.Tts, "Synthesize", AiEventStatuses.Success, null, null, callerId, (int)sw.ElapsedMilliseconds,
+                    AiServiceNames.Tts, "Synthesize", AiEventStatuses.Success, request.MuseumId, request.ArtifactId, callerId, (int)sw.ElapsedMilliseconds,
                     $"Tổng hợp giọng đọc thuyết minh ({language}, {request.Text.Trim().Length} ký tự)"), cancellationToken);
             Response.Headers.CacheControl = "private, no-store";
             Response.Headers.ContentLanguage = language;
@@ -52,9 +55,9 @@ public sealed class VisitorSpeechController(IArtifactSpeech speech, IAiMonitorin
         {
             if (monitoring is not null)
                 await monitoring.RecordEventAsync(new RecordAiEventRequest(
-                    AiServiceNames.Tts, "Synthesize", AiEventStatuses.Error, null, null, callerId, (int)sw.ElapsedMilliseconds,
+                    AiServiceNames.Tts, "Synthesize", AiEventStatuses.Error, request.MuseumId, request.ArtifactId, callerId, (int)sw.ElapsedMilliseconds,
                     $"Lỗi dịch vụ TTS ({language}): {e.Message}", null, AutoCreateIncident: true,
-                    IncidentTitle: $"Sự cố dịch vụ TTS ({e.StatusCode})"), cancellationToken);
+                    IncidentTitle: "Sự cố dịch vụ thuyết minh giọng nói (TTS)"), cancellationToken);
             return StatusCode(e.StatusCode, ResponseDto<object>.Fail(e.Message, e.StatusCode));
         }
     }

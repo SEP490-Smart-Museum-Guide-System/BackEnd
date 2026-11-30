@@ -78,12 +78,18 @@ public class DashboardService(
             activeUsers,
             usersByRole);
 
-        // 2. Commerce
+        // 2. Commerce (settled revenue & refunds align with CommerceService.Revenue via PaidAt)
         var ordersQuery = db.PurchaseOrders.AsNoTracking().AsQueryable();
         if (from.HasValue) ordersQuery = ordersQuery.Where(o => o.CreatedAt >= from.Value);
         if (to.HasValue) ordersQuery = ordersQuery.Where(o => o.CreatedAt < to.Value);
 
-        var paidOrdersList = await ordersQuery.Where(o => o.Status == "paid").ToListAsync(cancellationToken);
+        var settledQuery = db.PurchaseOrders.AsNoTracking()
+            .Where(o => o.PaidAt != null && (o.Status == "paid" || o.Status == "cancelled"));
+        if (from.HasValue) settledQuery = settledQuery.Where(o => o.PaidAt >= from.Value);
+        if (to.HasValue) settledQuery = settledQuery.Where(o => o.PaidAt < to.Value);
+
+        var settledOrdersList = await settledQuery.ToListAsync(cancellationToken);
+        var paidOrdersList = settledOrdersList.Where(o => o.Status == "paid").ToList();
         var totalPaidOrders = paidOrdersList.Count;
         var totalPendingOrders = await ordersQuery.CountAsync(o => o.Status == "pending", cancellationToken);
         var totalCancelledOrders = await ordersQuery.CountAsync(o => o.Status == "cancelled", cancellationToken);
@@ -101,10 +107,12 @@ public class DashboardService(
         if (to.HasValue) attemptsQuery = attemptsQuery.Where(a => (a.CompletedAt ?? a.CreatedAt) < to.Value);
         var failedAttemptsList = await attemptsQuery.ToListAsync(cancellationToken);
 
-        var allOrdersForRefunds = await ordersQuery.Where(o => o.RefundedAmount > 0).ToListAsync(cancellationToken);
+        var nonSettledRefunds = await ordersQuery
+            .Where(o => o.RefundedAmount > 0 && (o.PaidAt == null || (o.Status != "paid" && o.Status != "cancelled")))
+            .ToListAsync(cancellationToken);
 
-        var currencies = paidOrdersList.Select(o => o.Currency)
-            .Union(allOrdersForRefunds.Select(o => o.Currency))
+        var currencies = settledOrdersList.Select(o => o.Currency)
+            .Union(nonSettledRefunds.Select(o => o.Currency))
             .Union(failedAttemptsList.Select(a => a.Currency))
             .Distinct()
             .OrderBy(c => c)
@@ -112,12 +120,13 @@ public class DashboardService(
 
         var revenueByCurrency = currencies.Select(currency =>
         {
-            var paidForCurr = paidOrdersList.Where(o => o.Currency == currency).ToList();
-            var gross = paidForCurr.Sum(o => o.Amount);
-            var refunded = paidForCurr.Sum(o => o.RefundedAmount)
-                + allOrdersForRefunds.Where(o => o.Currency == currency && o.Status != "paid").Sum(o => o.RefundedAmount);
+            var settledForCurr = settledOrdersList.Where(o => o.Currency == currency).ToList();
+            var paidCount = settledForCurr.Count(o => o.Status == "paid");
+            var gross = settledForCurr.Sum(o => o.Amount);
+            var refunded = settledForCurr.Sum(o => o.RefundedAmount)
+                + nonSettledRefunds.Where(o => o.Currency == currency).Sum(o => o.RefundedAmount);
             var failed = failedAttemptsList.Count(a => a.Currency == currency);
-            return new CurrencyRevenueSummaryDto(currency, paidForCurr.Count, gross, refunded, gross - refunded, failed);
+            return new CurrencyRevenueSummaryDto(currency, paidCount, gross, refunded, gross - refunded, failed);
         }).ToList();
 
         var salesByProductKind = paidOrdersList
@@ -135,18 +144,18 @@ public class DashboardService(
         var museumNames = await db.Museums.AsNoTracking()
             .ToDictionaryAsync(m => m.Id, m => m.Name, cancellationToken);
 
-        var topMuseumsByRevenue = paidOrdersList
+        var topMuseumsByRevenue = settledOrdersList
             .GroupBy(o => new { o.MuseumId, o.Currency })
             .Select(g =>
             {
                 var gross = g.Sum(o => o.Amount);
                 var refunded = g.Sum(o => o.RefundedAmount)
-                    + allOrdersForRefunds.Where(o => o.MuseumId == g.Key.MuseumId && o.Currency == g.Key.Currency && o.Status != "paid").Sum(o => o.RefundedAmount);
+                    + nonSettledRefunds.Where(o => o.MuseumId == g.Key.MuseumId && o.Currency == g.Key.Currency).Sum(o => o.RefundedAmount);
                 return new MuseumRevenueRankDto(
                     g.Key.MuseumId,
                     museumNames.GetValueOrDefault(g.Key.MuseumId, ""),
                     g.Key.Currency,
-                    g.Count(),
+                    g.Count(o => o.Status == "paid"),
                     gross,
                     refunded,
                     gross - refunded);
@@ -610,21 +619,32 @@ public class DashboardService(
             topScannedArtifacts,
             topChattedArtifacts);
 
-        // 4. Commerce
+        // 4. Commerce (aligned with CommerceService.Revenue via PaidAt)
         var ordersQuery = db.PurchaseOrders.AsNoTracking().Where(o => o.MuseumId == museumId);
         if (from.HasValue) ordersQuery = ordersQuery.Where(o => o.CreatedAt >= from.Value);
         if (to.HasValue) ordersQuery = ordersQuery.Where(o => o.CreatedAt < to.Value);
 
-        var paidOrders = await ordersQuery.Where(o => o.Status == "paid").ToListAsync(cancellationToken);
-        var refundedNonPaid = await ordersQuery.Where(o => o.Status != "paid" && o.RefundedAmount > 0).ToListAsync(cancellationToken);
+        var settledQuery = db.PurchaseOrders.AsNoTracking()
+            .Where(o => o.MuseumId == museumId && o.PaidAt != null && (o.Status == "paid" || o.Status == "cancelled"));
+        if (from.HasValue) settledQuery = settledQuery.Where(o => o.PaidAt >= from.Value);
+        if (to.HasValue) settledQuery = settledQuery.Where(o => o.PaidAt < to.Value);
 
-        var failedAttemptsInMuseum = await (from a in db.PaymentAttempts.AsNoTracking()
-                                            join o in ordersQuery on a.OrderId equals o.Id
-                                            where a.Status == "failed"
-                                            select new { o.Currency }).ToListAsync(cancellationToken);
+        var settledOrders = await settledQuery.ToListAsync(cancellationToken);
+        var paidOrders = settledOrders.Where(o => o.Status == "paid").ToList();
+        var nonSettledRefunds = await ordersQuery
+            .Where(o => o.RefundedAmount > 0 && (o.PaidAt == null || (o.Status != "paid" && o.Status != "cancelled")))
+            .ToListAsync(cancellationToken);
 
-        var currencies = paidOrders.Select(o => o.Currency)
-            .Union(refundedNonPaid.Select(o => o.Currency))
+        var failedAttemptsQuery = from a in db.PaymentAttempts.AsNoTracking()
+                                  join o in db.PurchaseOrders.AsNoTracking() on a.OrderId equals o.Id
+                                  where o.MuseumId == museumId && a.Status == "failed"
+                                  select new { a.CreatedAt, a.CompletedAt, o.Currency };
+        if (from.HasValue) failedAttemptsQuery = failedAttemptsQuery.Where(a => (a.CompletedAt ?? a.CreatedAt) >= from.Value);
+        if (to.HasValue) failedAttemptsQuery = failedAttemptsQuery.Where(a => (a.CompletedAt ?? a.CreatedAt) < to.Value);
+        var failedAttemptsInMuseum = await failedAttemptsQuery.ToListAsync(cancellationToken);
+
+        var currencies = settledOrders.Select(o => o.Currency)
+            .Union(nonSettledRefunds.Select(o => o.Currency))
             .Union(failedAttemptsInMuseum.Select(a => a.Currency))
             .Distinct()
             .OrderBy(c => c)
@@ -632,11 +652,12 @@ public class DashboardService(
 
         var revenueByCurrency = currencies.Select(currency =>
         {
-            var paidForCurr = paidOrders.Where(o => o.Currency == currency).ToList();
-            var gross = paidForCurr.Sum(o => o.Amount);
-            var refunded = paidForCurr.Sum(o => o.RefundedAmount) + refundedNonPaid.Where(o => o.Currency == currency).Sum(o => o.RefundedAmount);
+            var settledForCurr = settledOrders.Where(o => o.Currency == currency).ToList();
+            var paidCount = settledForCurr.Count(o => o.Status == "paid");
+            var gross = settledForCurr.Sum(o => o.Amount);
+            var refunded = settledForCurr.Sum(o => o.RefundedAmount) + nonSettledRefunds.Where(o => o.Currency == currency).Sum(o => o.RefundedAmount);
             var failed = failedAttemptsInMuseum.Count(a => a.Currency == currency);
-            return new CurrencyRevenueSummaryDto(currency, paidForCurr.Count, gross, refunded, gross - refunded, failed);
+            return new CurrencyRevenueSummaryDto(currency, paidCount, gross, refunded, gross - refunded, failed);
         }).ToList();
 
         var salesByKind = paidOrders

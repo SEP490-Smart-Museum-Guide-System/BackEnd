@@ -48,7 +48,7 @@ public class ArtifactSpeechController(IStaffAiSource source, IArtifactSpeech spe
                 await monitoring.RecordEventAsync(new RecordAiEventRequest(
                     AiServiceNames.Tts, "PreviewSpeech", AiEventStatuses.Error, null, artifactId, UserId, (int)sw.ElapsedMilliseconds,
                     $"Lỗi TTS nghe thử hiện vật #{artifactId}: {e.Message}", null, AutoCreateIncident: true,
-                    IncidentTitle: $"Lỗi TTS Preview ({e.StatusCode})"), cancellationToken);
+                    IncidentTitle: $"Lỗi nghe thử thuyết minh hiện vật #{artifactId}"), cancellationToken);
             return StatusCode(e.StatusCode, ResponseDto<object>.Fail(e.Message, e.StatusCode));
         }
     }

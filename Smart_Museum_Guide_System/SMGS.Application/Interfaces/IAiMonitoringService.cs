@@ -7,6 +7,9 @@ public interface IAiMonitoringService
 {
     Task<AiExecutionEventDto?> RecordEventAsync(RecordAiEventRequest request, CancellationToken ct = default);
 
+    Task<bool> HasEventMarkerAsync(string service, int? artifactId, string marker, CancellationToken ct = default)
+        => Task.FromResult(false);
+
     Task<ResponseDto<PaginatedResponseDto<AiExecutionEventDto>>> GetEventsAsync(
         string? service,
         string? status,
@@ -15,6 +18,8 @@ public interface IAiMonitoringService
         int pageSize,
         Guid callerId,
         bool isPrivileged,
+        DateTime? from = null,
+        DateTime? to = null,
         CancellationToken ct = default);
 
     Task<ResponseDto<PaginatedResponseDto<OperationalIncidentDto>>> GetIncidentsAsync(
@@ -25,6 +30,8 @@ public interface IAiMonitoringService
         int pageSize,
         Guid callerId,
         bool isPrivileged,
+        DateTime? from = null,
+        DateTime? to = null,
         CancellationToken ct = default);
 
     Task<ResponseDto<OperationalIncidentDto>> CreateIncidentAsync(

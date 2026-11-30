@@ -43,7 +43,8 @@ public interface IComplaintRepository
     Task<Complaint?> GetByIdAsync(int id);
 
     Task<(IList<Complaint> Items, int TotalCount)> GetPagedAsync(
-        Guid? visitorId, string? status, Guid? assignedTo, int page, int pageSize);
+        Guid? visitorId, string? status, Guid? assignedTo, int page, int pageSize,
+        DateTime? from = null, DateTime? to = null);
 
     Task<Complaint> CreateAsync(Complaint complaint);
     Task UpdateAsync(Complaint complaint);

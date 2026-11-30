@@ -109,7 +109,11 @@ public record ExportReportResult(
     byte[] Content);
 public record PopularArtifactResponse(int ArtifactId, string ArtifactName, int VisitCount);
 public record VisitReportResponse(int TotalVisits, int UniqueVisitors, int GuidedVisits, int CompletedVisits,
-    int ArtifactViews, IReadOnlyList<PopularArtifactResponse> PopularArtifacts);
+    int ArtifactViews, IReadOnlyList<PopularArtifactResponse> PopularArtifacts)
+{
+    public int StandardTourVisits { get; init; }
+    public int PersonalizedTourVisits { get; init; }
+}
 public record AccessResponse(bool Allowed, string AccessLevel);
 public record PassResponse(Guid Id, Guid OrderId, int MuseumId, string ProductName, int[] ResourceIds,
     DateTime ClaimedAt, DateTime? ExpiresAt, bool IsValid);

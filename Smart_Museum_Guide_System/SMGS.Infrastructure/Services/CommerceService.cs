@@ -435,8 +435,10 @@ public partial class CommerceService(ApplicationDbContext db,
     public async Task<IReadOnlyList<RevenueResponse>> Revenue(int museumId, DateTime fromUtc, DateTime toUtc, Guid staff, bool admin)
     {
         await StaffAccess(museumId, staff, admin);
-        if (fromUtc.Kind != DateTimeKind.Utc || toUtc.Kind != DateTimeKind.Utc || toUtc <= fromUtc || toUtc - fromUtc > TimeSpan.FromDays(366))
-            throw new CommerceException("Chọn khoảng thời gian UTC hợp lệ, tối đa 366 ngày (từ bao gồm, đến không bao gồm).");
+        fromUtc = NormalizeUtc((DateTime?)fromUtc)!.Value;
+        toUtc = NormalizeUtc((DateTime?)toUtc)!.Value;
+        if (toUtc <= fromUtc || toUtc - fromUtc > TimeSpan.FromDays(366))
+            throw new CommerceException("Chọn khoảng thời gian hợp lệ, tối đa 366 ngày (từ bao gồm, đến không bao gồm).");
         var settledOrders = await db.PurchaseOrders.AsNoTracking()
             .Where(o => o.MuseumId == museumId && o.PaidAt != null && o.PaidAt >= fromUtc && o.PaidAt < toUtc && (o.Status == "paid" || o.Status == "cancelled"))
             .ToListAsync();
@@ -472,18 +474,38 @@ public partial class CommerceService(ApplicationDbContext db,
     public async Task<VisitReportResponse> VisitReport(int museumId, DateTime fromUtc, DateTime toUtc, Guid staff, bool admin, int? tourId = null, string? visitStatus = null)
     {
         await StaffAccess(museumId, staff, admin);
-        if (fromUtc.Kind != DateTimeKind.Utc || toUtc.Kind != DateTimeKind.Utc || toUtc <= fromUtc || toUtc - fromUtc > TimeSpan.FromDays(366))
-            throw new CommerceException("Chọn khoảng thời gian UTC hợp lệ, tối đa 366 ngày (từ bao gồm, đến không bao gồm).");
+        fromUtc = NormalizeUtc((DateTime?)fromUtc)!.Value;
+        toUtc = NormalizeUtc((DateTime?)toUtc)!.Value;
+        if (toUtc <= fromUtc || toUtc - fromUtc > TimeSpan.FromDays(366))
+            throw new CommerceException("Chọn khoảng thời gian hợp lệ, tối đa 366 ngày (từ bao gồm, đến không bao gồm).");
+
+        if (tourId.HasValue)
+        {
+            var tour = await db.Tours.AsNoTracking().SingleOrDefaultAsync(t => t.Id == tourId.Value)
+                ?? throw new CommerceException("Không tìm thấy tuyến tham quan.", 404);
+            if (tour.MuseumId != museumId)
+                throw new CommerceException("Tuyến tham quan không thuộc bảo tàng này.", 400);
+        }
+
+        string? normalizedStatus = null;
+        if (!string.IsNullOrWhiteSpace(visitStatus))
+        {
+            normalizedStatus = visitStatus.Trim();
+            if (normalizedStatus != VisitStatus.InProgress && normalizedStatus != VisitStatus.Completed)
+                throw new CommerceException("Trạng thái lượt tham quan không hợp lệ.");
+        }
 
         // Cohort by visit start time: all metrics share the same set of visits.
         var visits = db.Visits.AsNoTracking().Where(v => v.MuseumId == museumId && v.StartedAt >= fromUtc && v.StartedAt < toUtc);
         if (tourId.HasValue)
             visits = visits.Where(v => v.TourId == tourId.Value);
-        if (!string.IsNullOrWhiteSpace(visitStatus))
-            visits = visits.Where(v => v.Status == visitStatus.Trim());
+        if (normalizedStatus != null)
+            visits = visits.Where(v => v.Status == normalizedStatus);
         var totals = await visits.GroupBy(_ => 1).Select(g => new {
             Total = g.Count(), Visitors = g.Select(v => v.VisitorId).Distinct().Count(),
             Guided = g.Count(v => v.TourId != null || v.TourVersionId != null || v.PersonalizedTourId != null),
+            StandardGuided = g.Count(v => v.PersonalizedTourId == null && (v.TourId != null || v.TourVersionId != null)),
+            PersonalizedGuided = g.Count(v => v.PersonalizedTourId != null),
             Completed = g.Count(v => v.Status == VisitStatus.Completed)
         }).SingleOrDefaultAsync();
         var views = await (from item in db.Set<VisitItem>().AsNoTracking()
@@ -498,7 +520,11 @@ public partial class CommerceService(ApplicationDbContext db,
                              select new PopularArtifactResponse(g.Key.ArtifactId, g.Key.Name, g.Count()))
                             .Take(10).ToListAsync();
         return new VisitReportResponse(totals?.Total ?? 0, totals?.Visitors ?? 0, totals?.Guided ?? 0,
-            totals?.Completed ?? 0, views, popular);
+            totals?.Completed ?? 0, views, popular)
+        {
+            StandardTourVisits = totals?.StandardGuided ?? 0,
+            PersonalizedTourVisits = totals?.PersonalizedGuided ?? 0
+        };
     }
 
     public async Task<AccessResponse> Access(int resourceId, Guid? user)

@@ -195,28 +195,29 @@ public partial class CommerceService
 
         if (request.ComplaintId.HasValue)
         {
-            var complaint = await db.Complaints.SingleOrDefaultAsync(c => c.Id == request.ComplaintId.Value);
-            if (complaint is not null && complaint.Status != ComplaintStatus.Closed)
-            {
-                var prevStatus = complaint.Status;
-                complaint.AssignedTo ??= staffId;
-                complaint.Status = ComplaintStatus.Resolved;
-                complaint.ResolutionNote = request.Approved
-                    ? $"Đã duyệt hoàn {refundAmount:N0} {order.Currency}: {cleanReason}"
-                    : $"Từ chối hoàn tiền: {cleanReason}";
-                complaint.UpdatedAt = now;
-                complaint.ResolvedAt ??= now;
+            var complaint = await db.Complaints.SingleOrDefaultAsync(c => c.Id == request.ComplaintId.Value)
+                ?? throw new CommerceException("Không tìm thấy khiếu nại liên kết với yêu cầu hoàn tiền.", 404);
+            if (complaint.Status == ComplaintStatus.Closed)
+                throw new CommerceException("Khiếu nại liên kết đã được đóng, không thể xử lý hoàn tiền bổ sung.", 409);
 
-                db.ComplaintStatusHistories.Add(new ComplaintStatusHistory
-                {
-                    ComplaintId = complaint.Id,
-                    FromStatus = prevStatus,
-                    ToStatus = ComplaintStatus.Resolved,
-                    ChangedBy = staffId,
-                    Note = complaint.ResolutionNote,
-                    ChangedAt = now
-                });
-            }
+            var prevStatus = complaint.Status;
+            complaint.AssignedTo ??= staffId;
+            complaint.Status = ComplaintStatus.Resolved;
+            complaint.ResolutionNote = request.Approved
+                ? $"Đã duyệt hoàn {refundAmount:N0} {order.Currency}: {cleanReason}"
+                : $"Từ chối hoàn tiền: {cleanReason}";
+            complaint.UpdatedAt = now;
+            complaint.ResolvedAt ??= now;
+
+            db.ComplaintStatusHistories.Add(new ComplaintStatusHistory
+            {
+                ComplaintId = complaint.Id,
+                FromStatus = prevStatus,
+                ToStatus = ComplaintStatus.Resolved,
+                ChangedBy = staffId,
+                Note = complaint.ResolutionNote,
+                ChangedAt = now
+            });
         }
 
         await db.SaveChangesAsync();

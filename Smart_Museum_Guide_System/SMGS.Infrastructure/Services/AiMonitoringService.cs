@@ -22,6 +22,20 @@ public class AiMonitoringService(
         return clean.Length > max ? clean[..max] : clean;
     }
 
+    public Task<bool> HasEventMarkerAsync(string service, int? artifactId, string marker, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(service) || string.IsNullOrWhiteSpace(marker))
+            return Task.FromResult(false);
+
+        var query = db.AiExecutionEvents.AsNoTracking()
+            .Where(e => e.Service == service && e.Detail != null && e.Detail.Contains(marker));
+
+        if (artifactId.HasValue)
+            query = query.Where(e => e.ArtifactId == artifactId.Value);
+
+        return query.AnyAsync(ct);
+    }
+
     public async Task<AiExecutionEventDto?> RecordEventAsync(RecordAiEventRequest request, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(request.Service) || string.IsNullOrWhiteSpace(request.Summary))
@@ -133,6 +147,21 @@ public class AiMonitoringService(
         return dto;
     }
 
+    private static DateTime NormalizeUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
+
+    private static string IncidentStatusLabel(string status) => status switch
+    {
+        IncidentStatuses.Open => "Mới mở",
+        IncidentStatuses.Investigating => "Đang điều tra",
+        IncidentStatuses.Resolved => "Đã khắc phục",
+        _ => status
+    };
+
     public async Task<ResponseDto<PaginatedResponseDto<AiExecutionEventDto>>> GetEventsAsync(
         string? service,
         string? status,
@@ -141,10 +170,17 @@ public class AiMonitoringService(
         int pageSize,
         Guid callerId,
         bool isPrivileged,
+        DateTime? from = null,
+        DateTime? to = null,
         CancellationToken ct = default)
     {
         if (callerId == Guid.Empty)
             return ResponseDto<PaginatedResponseDto<AiExecutionEventDto>>.Fail("Vui lòng đăng nhập.", 401);
+
+        DateTime? fromUtc = from.HasValue ? NormalizeUtc(from.Value) : null;
+        DateTime? toUtc = to.HasValue ? NormalizeUtc(to.Value) : null;
+        if (fromUtc.HasValue && toUtc.HasValue && fromUtc.Value >= toUtc.Value)
+            return ResponseDto<PaginatedResponseDto<AiExecutionEventDto>>.Fail("Khoảng thời gian lọc không hợp lệ (từ ngày phải nhỏ hơn đến ngày).", 400);
 
         var query = db.AiExecutionEvents.AsNoTracking().AsQueryable();
 
@@ -164,6 +200,10 @@ public class AiMonitoringService(
             query = query.Where(e => e.Service == service.Trim());
         if (!string.IsNullOrWhiteSpace(status))
             query = query.Where(e => e.Status == status.Trim());
+        if (fromUtc.HasValue)
+            query = query.Where(e => e.CreatedAt >= fromUtc.Value);
+        if (toUtc.HasValue)
+            query = query.Where(e => e.CreatedAt < toUtc.Value);
 
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
@@ -217,10 +257,17 @@ public class AiMonitoringService(
         int pageSize,
         Guid callerId,
         bool isPrivileged,
+        DateTime? from = null,
+        DateTime? to = null,
         CancellationToken ct = default)
     {
         if (callerId == Guid.Empty)
             return ResponseDto<PaginatedResponseDto<OperationalIncidentDto>>.Fail("Vui lòng đăng nhập.", 401);
+
+        DateTime? fromUtc = from.HasValue ? NormalizeUtc(from.Value) : null;
+        DateTime? toUtc = to.HasValue ? NormalizeUtc(to.Value) : null;
+        if (fromUtc.HasValue && toUtc.HasValue && fromUtc.Value >= toUtc.Value)
+            return ResponseDto<PaginatedResponseDto<OperationalIncidentDto>>.Fail("Khoảng thời gian lọc không hợp lệ (từ ngày phải nhỏ hơn đến ngày).", 400);
 
         var query = db.OperationalIncidents.AsNoTracking().Include(i => i.StatusHistories).AsQueryable();
 
@@ -240,6 +287,10 @@ public class AiMonitoringService(
             query = query.Where(i => i.Status == status.Trim());
         if (!string.IsNullOrWhiteSpace(category))
             query = query.Where(i => i.Category == category.Trim());
+        if (fromUtc.HasValue)
+            query = query.Where(i => i.CreatedAt >= fromUtc.Value);
+        if (toUtc.HasValue)
+            query = query.Where(i => i.CreatedAt < toUtc.Value);
 
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
@@ -346,7 +397,8 @@ public class AiMonitoringService(
             _ => false
         };
         if (!valid)
-            return ResponseDto<OperationalIncidentDto>.Fail($"Không thể chuyển trạng thái sự cố từ {incident.Status} sang {request.Status}.", 400);
+            return ResponseDto<OperationalIncidentDto>.Fail(
+                $"Không thể chuyển trạng thái sự cố từ \"{IncidentStatusLabel(incident.Status)}\" sang \"{IncidentStatusLabel(request.Status)}\".", 400);
 
         var now = UtcNow;
         var prev = incident.Status;

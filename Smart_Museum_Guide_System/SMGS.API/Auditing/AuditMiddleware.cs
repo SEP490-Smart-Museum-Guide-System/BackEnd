@@ -160,6 +160,7 @@ public class AuditMiddleware(RequestDelegate next, IServiceScopeFactory scopes, 
                 => "commerce",
             "Vouchers" when endpoint.AttributeRouteInfo?.Template?.Contains("/manage") == true => "commerce",
             "Feedbacks" or "Complaints" => "feedback",
+            "Monitoring" => "monitoring",
             _ => null
         };
 

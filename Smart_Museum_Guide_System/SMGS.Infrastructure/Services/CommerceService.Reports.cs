@@ -122,7 +122,14 @@ public partial class CommerceService
             if (request.ReportType == "revenue")
             {
                 var summary = await Revenue(museumId, from.Value, to.Value, staff, admin);
-                var orders = await RevenueOrders(museumId, from.Value, to.Value, null, 1, 100, staff, admin);
+                var allOrders = new List<RevenueSourceOrderDto>();
+                for (var page = 1; page <= 1000; page++)
+                {
+                    var batch = await RevenueOrders(museumId, from.Value, to.Value, null, page, 100, staff, admin);
+                    allOrders.AddRange(batch.Items);
+                    if (batch.Items.Count < 100 || allOrders.Count >= batch.TotalCount)
+                        break;
+                }
 
                 sb.AppendLine("Loai,TienTe,DonThanhToan,TongThu,DaHoan,DoanhThuRong,LanThanhToanLoi");
                 foreach (var r in summary)
@@ -138,7 +145,7 @@ public partial class CommerceService
                 }
                 sb.AppendLine();
                 sb.AppendLine("MaDon,NguoiMua,SanPham,TienTe,GiaTriDon,DaHoan,ThucThu,TrangThai,ThoiGianThanhToanUTC");
-                foreach (var o in orders.Items)
+                foreach (var o in allOrders)
                 {
                     sb.AppendLine(string.Join(",",
                         CsvEscape(o.OrderId.ToString()),

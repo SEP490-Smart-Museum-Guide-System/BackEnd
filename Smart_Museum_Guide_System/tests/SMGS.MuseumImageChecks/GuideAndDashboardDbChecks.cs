@@ -340,20 +340,145 @@ internal static class GuideAndDashboardDbChecks
             "Incident transitions Investigating -> Resolved with history.");
 
         // F13/F14 Revenue Gross/Refund/Net, Order Trace, VisitReport filter & ReportRequest Export (WF-05)
+        // Add an order created 5 days ago but paid today, plus a fully-refunded cancelled order paid today, to verify Dashboard == CommerceService.Revenue (PaidAt).
+        db.PurchaseOrders.AddRange(
+            new PurchaseOrder
+            {
+                Id = Guid.NewGuid(),
+                BuyerId = visitorId,
+                MuseumId = museum1.Id,
+                ProductId = 1,
+                ProductName = "Vé đặt trước thanh toán hôm nay",
+                ProductKind = "digital",
+                Amount = 100000m,
+                Currency = "VND",
+                Seats = 1,
+                ValidityHours = 24,
+                VisitDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)),
+                Status = "paid",
+                CreatedAt = DateTime.UtcNow.AddDays(-5),
+                PaidAt = DateTime.UtcNow.AddMinutes(-15),
+                ExpiresAt = DateTime.UtcNow.AddHours(24)
+            },
+            new PurchaseOrder
+            {
+                Id = Guid.NewGuid(),
+                BuyerId = visitorId,
+                MuseumId = museum1.Id,
+                ProductId = 1,
+                ProductName = "Vé hoàn toàn phần",
+                ProductKind = "digital",
+                Amount = 50000m,
+                RefundedAmount = 50000m,
+                Currency = "VND",
+                Seats = 1,
+                ValidityHours = 24,
+                VisitDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(4)),
+                Status = "cancelled",
+                CreatedAt = DateTime.UtcNow.AddHours(-2),
+                PaidAt = DateTime.UtcNow.AddMinutes(-10),
+                CancelledAt = DateTime.UtcNow.AddMinutes(-5),
+                ExpiresAt = DateTime.UtcNow.AddHours(22)
+            });
+        await db.SaveChangesAsync();
+
         var revFrom = DateTime.UtcNow.AddDays(-1);
         var revTo = DateTime.UtcNow.AddDays(1);
         var revSummary = await commerceSvc.Revenue(museum1.Id, revFrom, revTo, museumStaff1Id, false);
         var vndRev = revSummary.Single(r => r.Currency == "VND");
-        Check(vndRev.GrossRevenue == 350000m && vndRev.RefundedAmount == 100000m && vndRev.NetRevenue == 250000m && vndRev.PaidOrders == 2,
+        Check(vndRev.GrossRevenue == 500000m && vndRev.RefundedAmount == 150000m && vndRev.NetRevenue == 350000m && vndRev.PaidOrders == 3,
             "Revenue report splits Gross, Refunded and Net accurately.");
 
+        var museumDashRange = await dashboardService.GetMuseumDashboardAsync(museum1.Id, museumStaff1Id, false, revFrom, revTo);
+        var dashVnd = museumDashRange.Data!.Commerce.RevenueByCurrency.Single(r => r.Currency == "VND");
+        Check(dashVnd.GrossRevenue == vndRev.GrossRevenue && dashVnd.RefundedAmount == vndRev.RefundedAmount && dashVnd.NetRevenue == vndRev.NetRevenue && dashVnd.PaidOrders == vndRev.PaidOrders,
+            "MuseumDashboard revenue matches CommerceService.Revenue across PaidAt and full refunds.");
+
+        var adminDashRange = await dashboardService.GetAdminDashboardAsync(revFrom, revTo);
+        var adminVnd = adminDashRange.Data!.Commerce.RevenueByCurrency.Single(r => r.Currency == "VND");
+        Check(adminVnd.GrossRevenue == vndRev.GrossRevenue && adminVnd.RefundedAmount == vndRev.RefundedAmount && adminVnd.NetRevenue == vndRev.NetRevenue && adminVnd.PaidOrders == vndRev.PaidOrders,
+            "AdminDashboard revenue matches CommerceService.Revenue across PaidAt and full refunds.");
+
         var revOrders = await commerceSvc.RevenueOrders(museum1.Id, revFrom, revTo, "VND", 1, 20, museumStaff1Id, false);
-        Check(revOrders.TotalCount == 2 && revOrders.Items.Sum(x => x.NetAmount) == vndRev.NetRevenue,
+        Check(revOrders.TotalCount == 4 && revOrders.Items.Sum(x => x.NetAmount) == vndRev.NetRevenue,
             "Revenue source orders trace 100% to NetRevenue.");
 
-        var visitFiltered = await commerceSvc.VisitReport(museum1.Id, revFrom, revTo, museumStaff1Id, false, null, VisitStatus.Completed);
-        Check(visitFiltered.CompletedVisits == 1 && visitFiltered.TotalVisits == 1,
-            "VisitReport supports status filtering.");
+        var visitFiltered = await commerceSvc.VisitReport(museum1.Id, DateTime.SpecifyKind(revFrom, DateTimeKind.Unspecified), DateTime.SpecifyKind(revTo, DateTimeKind.Unspecified), museumStaff1Id, false, null, VisitStatus.Completed);
+        Check(visitFiltered.CompletedVisits == 1 && visitFiltered.TotalVisits == 1
+            && visitFiltered.StandardTourVisits + visitFiltered.PersonalizedTourVisits == visitFiltered.GuidedVisits,
+            "VisitReport accepts unspecified DateTime, filters status, and exposes Standard/Personalized breakdown.");
+
+        var badVisitStatus = false;
+        try { await commerceSvc.VisitReport(museum1.Id, revFrom, revTo, museumStaff1Id, false, null, "InvalidStatus"); }
+        catch (SMGS.Application.DTOs.Commerce.CommerceException ex) when (ex.StatusCode == 400) { badVisitStatus = true; }
+        Check(badVisitStatus, "VisitReport rejects invalid visitStatus with 400 (UC-08).");
+
+        // UC-18: Validate ComplaintId in ProcessRefund (404 missing, 409 closed).
+        var missingComplaintRefund = false;
+        try
+        {
+            await commerceSvc.ProcessRefund(refundableOrder.Id, staffId, new()
+            {
+                Approved = true,
+                OverridePercentage = 10,
+                Reason = "Test missing complaint",
+                ComplaintId = 999999
+            });
+        }
+        catch (SMGS.Application.DTOs.Commerce.CommerceException ex) when (ex.StatusCode == 404) { missingComplaintRefund = true; }
+        Check(missingComplaintRefund, "ProcessRefund rejects unknown ComplaintId with 404 (UC-18).");
+
+        await complaintSvc.UpdateStatusAsync(createdComplaint.Data.Id, staffId, new() { Status = ComplaintStatus.Closed, ResolutionNote = "Đóng sau hoàn tiền" });
+        var closedComplaintRefund = false;
+        try
+        {
+            await commerceSvc.ProcessRefund(refundableOrder.Id, staffId, new()
+            {
+                Approved = true,
+                OverridePercentage = 10,
+                Reason = "Test closed complaint",
+                ComplaintId = createdComplaint.Data.Id
+            });
+        }
+        catch (SMGS.Application.DTOs.Commerce.CommerceException ex) when (ex.StatusCode == 409) { closedComplaintRefund = true; }
+        Check(closedComplaintRefund, "ProcessRefund rejects Closed ComplaintId with 409 (UC-18).");
+
+        // Monitoring from/to date range checks (#23) & Vietnamese incident transition check (UC-19).
+        var eventsRange = await monitoringSvc.GetEventsAsync(null, null, museum1.Id, 1, 20, museumStaff1Id, false, revFrom, revTo);
+        var badEventsRange = await monitoringSvc.GetEventsAsync(null, null, museum1.Id, 1, 20, museumStaff1Id, false, revTo, revFrom);
+        var badIncTransition = await monitoringSvc.UpdateIncidentStatusAsync(incId, new() { Status = IncidentStatuses.Open }, staffId);
+        Check(eventsRange.StatusCode == 200 && eventsRange.Data!.TotalCount == 2 && badEventsRange.StatusCode == 400,
+            "AiMonitoringService validates and filters by from/to date range (#23).");
+        Check(badIncTransition.StatusCode == 400 && !badIncTransition.Message.Contains("Resolved") && !badIncTransition.Message.Contains("Open"),
+            "AiMonitoringService incident invalid transition returns Vietnamese error without raw enum names (UC-19).");
+
+        // Verify CSV export does not truncate > 100 orders (UC-05).
+        var bulkMuseum = new Museum { Id = 99, Name = "Bảo tàng Bulk CSV", IsActive = true };
+        db.Museums.Add(bulkMuseum);
+        var bulkOrders = Enumerable.Range(1, 105).Select(i => new PurchaseOrder
+        {
+            Id = Guid.NewGuid(),
+            BuyerId = visitorId,
+            MuseumId = bulkMuseum.Id,
+            ProductId = 1,
+            ProductName = $"Vé #{i}",
+            ProductKind = "digital",
+            Amount = 10000m,
+            Currency = "VND",
+            Seats = 1,
+            ValidityHours = 24,
+            VisitDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            Status = "paid",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-30),
+            PaidAt = DateTime.UtcNow.AddMinutes(-20),
+            ExpiresAt = DateTime.UtcNow.AddHours(20)
+        });
+        db.PurchaseOrders.AddRange(bulkOrders);
+        await db.SaveChangesAsync();
+        var bulkCsv = await commerceSvc.ExportReport(bulkMuseum.Id, new() { ReportType = "revenue", Format = "csv", From = revFrom, To = revTo }, adminId, true);
+        var bulkText = System.Text.Encoding.UTF8.GetString(bulkCsv.Content);
+        var exportedOrderLines = bulkText.Split('\n', StringSplitOptions.RemoveEmptyEntries).Count(l => l.Contains(",Vé #"));
+        Check(exportedOrderLines == 105, $"ExportReport must include all 105 orders without 100-row truncation (got {exportedOrderLines}).");
 
         var exportCsv = await commerceSvc.ExportReport(museum1.Id, new() { ReportType = "revenue", Format = "csv", From = revFrom, To = revTo }, museumStaff1Id, false);
         Check(exportCsv.Request.Status == ReportRequestStatuses.Ready && exportCsv.Content.Length > 10,

@@ -47,9 +47,10 @@ public class ComplaintsController(IComplaintService complaintService) : Controll
     [Authorize(Roles = $"{RoleNames.Staff},{RoleNames.Admin}")]
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] string? status, [FromQuery] Guid? assignedTo,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 10)
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 10,
+        [FromQuery] DateTime? from = null, [FromQuery] DateTime? to = null)
     {
-        var response = await complaintService.GetAllAsync(status, assignedTo, page, pageSize);
+        var response = await complaintService.GetAllAsync(status, assignedTo, page, pageSize, from, to);
         return StatusCode(response.StatusCode, response);
     }
 

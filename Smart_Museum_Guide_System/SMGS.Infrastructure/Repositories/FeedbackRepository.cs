@@ -119,13 +119,16 @@ public class ComplaintRepository(ApplicationDbContext db) : IComplaintRepository
         await db.Complaints.Include(c => c.StatusHistories).SingleOrDefaultAsync(c => c.Id == id);
 
     public async Task<(IList<Complaint> Items, int TotalCount)> GetPagedAsync(
-        Guid? visitorId, string? status, Guid? assignedTo, int page, int pageSize)
+        Guid? visitorId, string? status, Guid? assignedTo, int page, int pageSize,
+        DateTime? from = null, DateTime? to = null)
     {
         var query = db.Complaints.AsNoTracking().Include(c => c.StatusHistories).AsQueryable();
 
         if (visitorId.HasValue) query = query.Where(c => c.VisitorId == visitorId.Value);
         if (assignedTo.HasValue) query = query.Where(c => c.AssignedTo == assignedTo.Value);
         if (!string.IsNullOrWhiteSpace(status)) query = query.Where(c => c.Status == status);
+        if (from.HasValue) query = query.Where(c => c.CreatedAt >= from.Value);
+        if (to.HasValue) query = query.Where(c => c.CreatedAt < to.Value);
 
         var total = await query.CountAsync();
         var items = await query

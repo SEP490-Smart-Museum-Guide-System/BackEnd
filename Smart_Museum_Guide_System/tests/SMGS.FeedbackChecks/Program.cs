@@ -123,9 +123,19 @@ Check(complaint.StatusCode == 201 && complaint.Data is { Status: ComplaintStatus
 Check(notifSpy.SystemStaffCalls == 1, "Khiếu nại mới phải bắn thông báo COMPLAINT_CREATED tới System Staff.");
 var cid = complaint.Data!.Id;
 Check((await complaintService.GetMineByIdAsync(cid, other)).StatusCode == 404, "Khách khác không xem được khiếu nại.");
-Check((await complaintService.UpdateStatusAsync(cid, staff, new() { Status = ComplaintStatus.Resolved })).StatusCode == 400, "New → Resolved không hợp lệ.");
+var invalidTransition = await complaintService.UpdateStatusAsync(cid, staff, new() { Status = ComplaintStatus.Resolved });
+Check(invalidTransition.StatusCode == 400 && !invalidTransition.Message.Contains("New") && !invalidTransition.Message.Contains("Resolved"),
+    "New → Resolved không hợp lệ và thông báo lỗi phải được Việt hóa.");
 var assigned = await complaintService.AssignToMeAsync(cid, staff);
 Check(assigned.Data is { Status: ComplaintStatus.InProgress } && assigned.Data.AssignedTo == staff && assigned.Data.StatusHistories.Count == 2, "Nhận xử lý → InProgress và ghi lịch sử.");
+var sameStaffAssign = await complaintService.AssignToMeAsync(cid, staff);
+Check(sameStaffAssign.StatusCode == 200 && sameStaffAssign.Data!.StatusHistories.Count == 2, "Cùng nhân viên nhận lại phải idempotent, không tạo thêm lịch sử.");
+var otherStaff = Guid.NewGuid();
+Check((await complaintService.AssignToMeAsync(cid, otherStaff)).StatusCode == 409, "Nhân viên khác không được nhận đè khiếu nại đã có người xử lý.");
+var quickVisitor = Guid.NewGuid();
+var quickClose = await complaintService.CreateAsync(quickVisitor, new() { Subject = "Đóng nhanh", Body = "Hủy yêu cầu" });
+var closedDirect = await complaintService.UpdateStatusAsync(quickClose.Data!.Id, staff, new() { Status = ComplaintStatus.Closed, ResolutionNote = "Đóng trực tiếp" });
+Check(closedDirect.StatusCode == 200 && closedDirect.Data!.AssignedTo == staff && closedDirect.Data.Status == ComplaintStatus.Closed, "Đóng trực tiếp từ New phải tự gán staff trong một bước.");
 var resolved = await complaintService.UpdateStatusAsync(cid, staff, new() { Status = ComplaintStatus.Resolved, ResolutionNote = " Đã hoàn tiền " });
 Check(resolved.Data is { Status: ComplaintStatus.Resolved, ResolutionNote: "Đã hoàn tiền" } && resolved.Data.ResolvedAt is not null && resolved.Data.StatusHistories.Count == 3, "Giải quyết lưu ghi chú, thời điểm và lịch sử.");
 Check(notifSpy.Events.Any(e => e.RecipientId == visitor && e.Type == NotificationTypes.ComplaintStatusUpdated && e.ReferenceId == cid.ToString()),
@@ -136,6 +146,10 @@ Check((await complaintService.UpdateStatusAsync(cid, staff, new() { Status = Com
 Check((await complaintService.UpdateStatusAsync(cid, staff, new() { Status = ComplaintStatus.InProgress })).StatusCode == 400, "Closed là trạng thái cuối.");
 Check((await complaintService.GetMineAsync(visitor, null, 1, 10)).Data!.TotalCount == 1, "Khách thấy khiếu nại của mình.");
 Check((await complaintService.GetMineAsync(other, null, 1, 10)).Data!.TotalCount == 0, "Khách khác không thấy.");
+Check((await complaintService.GetAllAsync(null, null, 1, 10, DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1))).Data!.TotalCount == 2,
+    "Lọc khoảng thời gian hợp lệ trên GetAllAsync trả đúng bản ghi.");
+Check((await complaintService.GetAllAsync(null, null, 1, 10, DateTime.UtcNow.AddDays(1), DateTime.UtcNow)).StatusCode == 400,
+    "Khoảng thời gian lọc ngược trên GetAllAsync phải bị từ chối với HTTP 400.");
 
 Console.WriteLine("PASS: phân quyền, validation, visit, feedback (điều kiện hoàn thành, thời hạn sửa, phản hồi, kiểm duyệt) và complaint state machine.");
 if (args.Contains("--database")) await DatabaseChecks.RunAsync();
@@ -190,9 +204,16 @@ sealed class FakeComplaints : IComplaintRepository
     readonly List<Complaint> items = new();
     readonly List<ComplaintStatusHistory> histories = new();
     public Task<Complaint?> GetByIdAsync(int id) => Task.FromResult(items.FirstOrDefault(c => c.Id == id));
-    public Task<(IList<Complaint> Items, int TotalCount)> GetPagedAsync(Guid? visitorId, string? status, Guid? assignedTo, int page, int pageSize)
+    public Task<(IList<Complaint> Items, int TotalCount)> GetPagedAsync(
+        Guid? visitorId, string? status, Guid? assignedTo, int page, int pageSize,
+        DateTime? from = null, DateTime? to = null)
     {
-        var q = items.Where(c => (visitorId == null || c.VisitorId == visitorId) && (status == null || c.Status == status) && (assignedTo == null || c.AssignedTo == assignedTo)).ToList();
+        var q = items.Where(c =>
+            (visitorId == null || c.VisitorId == visitorId) &&
+            (status == null || c.Status == status) &&
+            (assignedTo == null || c.AssignedTo == assignedTo) &&
+            (!from.HasValue || c.CreatedAt >= from.Value) &&
+            (!to.HasValue || c.CreatedAt < to.Value)).ToList();
         return Task.FromResult(((IList<Complaint>)q, q.Count));
     }
     public Task<Complaint> CreateAsync(Complaint c) { c.Id = items.Count + 1; items.Add(c); return Task.FromResult(c); }

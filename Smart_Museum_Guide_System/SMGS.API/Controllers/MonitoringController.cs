@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SMGS.Application.DTOs.Common;
@@ -15,7 +17,9 @@ namespace SMGS.API.Controllers;
 [Authorize]
 public class MonitoringController(
     IAiMonitoringService monitoring,
-    IAccountAdminService accounts) : ControllerBase
+    IAccountAdminService accounts,
+    IHttpClientFactory? clients = null,
+    IConfiguration? config = null) : ControllerBase
 {
     private bool TryGetUserId(out Guid userId) =>
         Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out userId);
@@ -31,11 +35,13 @@ public class MonitoringController(
         [FromQuery] int? museumId = null,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 50,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null,
         CancellationToken ct = default)
     {
         if (!TryGetUserId(out var userId))
             return Unauthorized(ResponseDto<object>.Fail("Vui lòng đăng nhập.", 401));
-        var response = await monitoring.GetEventsAsync(service, status, museumId, page, pageSize, userId, IsPrivileged, ct);
+        var response = await monitoring.GetEventsAsync(service, status, museumId, page, pageSize, userId, IsPrivileged, from, to, ct);
         return StatusCode(response.StatusCode, response);
     }
 
@@ -65,6 +71,41 @@ public class MonitoringController(
     }
 
     [Authorize(Roles = $"{RoleNames.Admin},{RoleNames.Staff},{RoleNames.MuseumStaff}")]
+    [HttpGet("scan-health")]
+    public async Task<IActionResult> GetScanHealth(CancellationToken ct = default)
+    {
+        var key = config?["AiScan:ServiceKey"];
+        if (clients is null || string.IsNullOrWhiteSpace(key)
+            || !Uri.TryCreate(config?["AiScan:BaseUrl"], UriKind.Absolute, out var baseUri)
+            || baseUri.Scheme is not ("http" or "https"))
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                ResponseDto<object>.Fail("Dịch vụ quét 3D chưa sẵn sàng.", StatusCodes.Status503ServiceUnavailable));
+        }
+
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{baseUri.ToString().TrimEnd('/')}/ready");
+            request.Headers.Add("X-Service-Key", key);
+            using var response = await clients.CreateClient("artifact-scan").SendAsync(request, timeoutCts.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                    ResponseDto<object>.Fail("Dịch vụ quét 3D chưa sẵn sàng.", StatusCodes.Status503ServiceUnavailable));
+            }
+            var body = await response.Content.ReadFromJsonAsync<JsonNode>(timeoutCts.Token);
+            return Ok(ResponseDto<JsonNode?>.Success(body));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                ResponseDto<object>.Fail("Không kết nối được dịch vụ quét 3D.", StatusCodes.Status503ServiceUnavailable));
+        }
+    }
+
+    [Authorize(Roles = $"{RoleNames.Admin},{RoleNames.Staff},{RoleNames.MuseumStaff}")]
     [HttpGet("incidents")]
     public async Task<IActionResult> GetIncidents(
         [FromQuery] string? status = null,
@@ -72,11 +113,13 @@ public class MonitoringController(
         [FromQuery] int? museumId = null,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null,
         CancellationToken ct = default)
     {
         if (!TryGetUserId(out var userId))
             return Unauthorized(ResponseDto<object>.Fail("Vui lòng đăng nhập.", 401));
-        var response = await monitoring.GetIncidentsAsync(status, category, museumId, page, pageSize, userId, IsPrivileged, ct);
+        var response = await monitoring.GetIncidentsAsync(status, category, museumId, page, pageSize, userId, IsPrivileged, from, to, ct);
         return StatusCode(response.StatusCode, response);
     }
 

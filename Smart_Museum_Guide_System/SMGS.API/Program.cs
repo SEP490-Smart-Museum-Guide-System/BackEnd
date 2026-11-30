@@ -150,6 +150,23 @@ if (app.Environment.IsDevelopment())
 if (!app.Environment.IsDevelopment()) app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors("Frontend");
+app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
+{
+    if (context.Response.HasStarted || context.RequestAborted.IsCancellationRequested) return;
+    var feature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+    var ex = feature?.Error;
+    var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("SMGS.API.GlobalExceptionHandler");
+    var (status, message) = ex switch
+    {
+        TimeoutException or OperationCanceledException => (StatusCodes.Status504GatewayTimeout, "Yêu cầu xử lý quá lâu. Vui lòng thử lại."),
+        BadHttpRequestException => (StatusCodes.Status400BadRequest, "Dữ liệu yêu cầu không hợp lệ."),
+        _ => (StatusCodes.Status500InternalServerError, "Hệ thống đang gặp sự cố. Vui lòng thử lại sau.")
+    };
+    logger.LogError(ex, "Unhandled exception for {Method} {Path}; trace {TraceId}", context.Request.Method, context.Request.Path, context.TraceIdentifier);
+    context.Response.StatusCode = status;
+    context.Response.ContentType = "application/json; charset=utf-8";
+    await context.Response.WriteAsJsonAsync(ResponseDto<object>.Fail(message, status), context.RequestAborted);
+}));
 app.UseAuthentication();
 app.UseMiddleware<AuditMiddleware>();
 app.UseMiddleware<RequestLanguageMiddleware>();

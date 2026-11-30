@@ -76,11 +76,33 @@ public class ComplaintService(
 
     // ─────────────────────────── System Staff ───────────────────────────
 
-    public async Task<ResponseDto<PaginatedResponseDto<ComplaintResponseDto>>> GetAllAsync(
-        string? status, Guid? assignedTo, int page, int pageSize)
+    private static DateTime NormalizeUtc(DateTime value) => value.Kind switch
     {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
+
+    private static string StatusLabel(string status) => status switch
+    {
+        ComplaintStatus.New => "Mới tiếp nhận",
+        ComplaintStatus.InProgress => "Đang xử lý",
+        ComplaintStatus.Resolved => "Đã xử lý",
+        ComplaintStatus.Closed => "Đã đóng",
+        _ => status
+    };
+
+    public async Task<ResponseDto<PaginatedResponseDto<ComplaintResponseDto>>> GetAllAsync(
+        string? status, Guid? assignedTo, int page, int pageSize, DateTime? from = null, DateTime? to = null)
+    {
+        DateTime? fromUtc = from.HasValue ? NormalizeUtc(from.Value) : null;
+        DateTime? toUtc = to.HasValue ? NormalizeUtc(to.Value) : null;
+        if (fromUtc.HasValue && toUtc.HasValue && fromUtc.Value >= toUtc.Value)
+            return ResponseDto<PaginatedResponseDto<ComplaintResponseDto>>.Fail(
+                "Khoảng thời gian lọc không hợp lệ (từ ngày phải nhỏ hơn đến ngày).", 400);
+
         (page, pageSize) = Paging.Normalize(page, pageSize);
-        var (items, total) = await complaintRepo.GetPagedAsync(null, status, assignedTo, page, pageSize);
+        var (items, total) = await complaintRepo.GetPagedAsync(null, status, assignedTo, page, pageSize, fromUtc, toUtc);
         return await PagedAsync(items, total, page, pageSize);
     }
 
@@ -100,6 +122,12 @@ public class ComplaintService(
 
         if (complaint.Status is ComplaintStatus.Resolved or ComplaintStatus.Closed)
             return ResponseDto<ComplaintResponseDto>.Fail("Yêu cầu đã được xử lý xong.", 400);
+
+        if (complaint.AssignedTo.HasValue && complaint.AssignedTo.Value != staffId)
+            return ResponseDto<ComplaintResponseDto>.Fail("Yêu cầu hỗ trợ này đã được nhân viên khác tiếp nhận.", 409);
+
+        if (complaint.AssignedTo == staffId && complaint.Status == ComplaintStatus.InProgress)
+            return ResponseDto<ComplaintResponseDto>.Success(await MapWithUserAsync(complaint), "Đã nhận xử lý yêu cầu.");
 
         var previousStatus = complaint.Status;
         complaint.AssignedTo = staffId;
@@ -134,7 +162,7 @@ public class ComplaintService(
 
         if (!IsValidTransition(complaint.Status, dto.Status))
             return ResponseDto<ComplaintResponseDto>.Fail(
-                $"Không thể chuyển trạng thái từ {complaint.Status} sang {dto.Status}.", 400);
+                $"Không thể chuyển trạng thái từ \"{StatusLabel(complaint.Status)}\" sang \"{StatusLabel(dto.Status)}\".", 400);
 
         var cleanNote = string.IsNullOrWhiteSpace(dto.ResolutionNote) ? null : dto.ResolutionNote.Trim();
         if (complaint.Status == ComplaintStatus.InProgress && dto.Status == ComplaintStatus.InProgress && cleanNote is null)

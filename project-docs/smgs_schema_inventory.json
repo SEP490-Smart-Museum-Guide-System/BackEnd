@@ -1,5 +1,172 @@
 [
   {
+    "table": "admission_check_ins",
+    "columns": [
+      {
+        "name": "OrderId",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "OperationId",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "CheckedInAt",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "Quantity",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "StaffId",
+        "type": "uuid",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "OrderId",
+      "OperationId"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "StaffId"
+        ],
+        "parent": "Users",
+        "parentColumns": [
+          "Id"
+        ]
+      },
+      {
+        "columns": [
+          "OrderId"
+        ],
+        "parent": "admission_tickets",
+        "parentColumns": [
+          "OrderId"
+        ]
+      }
+    ]
+  },
+  {
+    "table": "admission_tickets",
+    "columns": [
+      {
+        "name": "OrderId",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "Amount",
+        "type": "numeric(18,2)",
+        "nullable": false
+      },
+      {
+        "name": "CancelledAt",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
+        "name": "Code",
+        "type": "character varying(64)",
+        "nullable": false
+      },
+      {
+        "name": "Quantity",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "RefundedAmount",
+        "type": "numeric(18,2)",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "OrderId"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "OrderId"
+        ],
+        "parent": "purchase_orders",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
+    "table": "ai_execution_events",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "bigint",
+        "nullable": false
+      },
+      {
+        "name": "Action",
+        "type": "character varying(80)",
+        "nullable": false
+      },
+      {
+        "name": "ArtifactId",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "CreatedAt",
+        "type": "timestamptz",
+        "nullable": false
+      },
+      {
+        "name": "Detail",
+        "type": "character varying(2000)",
+        "nullable": true
+      },
+      {
+        "name": "LatencyMs",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "MuseumId",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "Service",
+        "type": "character varying(40)",
+        "nullable": false
+      },
+      {
+        "name": "Status",
+        "type": "character varying(20)",
+        "nullable": false
+      },
+      {
+        "name": "Summary",
+        "type": "character varying(500)",
+        "nullable": false
+      },
+      {
+        "name": "UserId",
+        "type": "uuid",
+        "nullable": true
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": []
+  },
+  {
     "table": "artifact_3d_models",
     "columns": [
       {
@@ -167,6 +334,11 @@
         "nullable": false
       },
       {
+        "name": "SubmissionId",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
         "name": "Title",
         "type": "character varying(300)",
         "nullable": false
@@ -236,6 +408,40 @@
     ],
     "primaryKey": [
       "Id"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "ArtifactId"
+        ],
+        "parent": "artifacts",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
+    "table": "artifact_detail_views",
+    "columns": [
+      {
+        "name": "RequestId",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "ArtifactId",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "ViewedAt",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "RequestId"
     ],
     "foreignKeys": [
       {
@@ -373,6 +579,45 @@
     ]
   },
   {
+    "table": "artifact_translations",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "ArtifactId",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "LanguageCode",
+        "type": "character varying(2)",
+        "nullable": false
+      },
+      {
+        "name": "Name",
+        "type": "character varying(300)",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "ArtifactId"
+        ],
+        "parent": "artifacts",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
     "table": "artifacts",
     "columns": [
       {
@@ -394,6 +639,11 @@
         "name": "CreatedAt",
         "type": "timestamptz",
         "nullable": false
+      },
+      {
+        "name": "CreatedBy",
+        "type": "uuid",
+        "nullable": true
       },
       {
         "name": "GalleryId",
@@ -464,6 +714,80 @@
         ]
       }
     ]
+  },
+  {
+    "table": "audit_events",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "bigint",
+        "nullable": false
+      },
+      {
+        "name": "Action",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "Actor",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "ActorId",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "After",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "Before",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "Category",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "OccurredAt",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "Operation",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "Outcome",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "Roles",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "StatusCode",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "Target",
+        "type": "text",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": []
   },
   {
     "table": "badges",
@@ -614,11 +938,6 @@
         "name": "ValidityHours",
         "type": "integer",
         "nullable": true
-      },
-      {
-        "name": "ValidityStartsAt",
-        "type": "text",
-        "nullable": true
       }
     ],
     "primaryKey": [
@@ -700,6 +1019,60 @@
     ]
   },
   {
+    "table": "complaint_status_histories",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "ChangedAt",
+        "type": "timestamptz",
+        "nullable": false
+      },
+      {
+        "name": "ChangedBy",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "ComplaintId",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "FromStatus",
+        "type": "character varying(20)",
+        "nullable": true
+      },
+      {
+        "name": "Note",
+        "type": "character varying(2000)",
+        "nullable": true
+      },
+      {
+        "name": "ToStatus",
+        "type": "character varying(20)",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "ComplaintId"
+        ],
+        "parent": "complaints",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
     "table": "complaints",
     "columns": [
       {
@@ -771,6 +1144,50 @@
           "VisitorId"
         ],
         "parent": "Users",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
+    "table": "content_notification_events",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "bigint",
+        "nullable": false
+      },
+      {
+        "name": "ActorId",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "CreatedAt",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "Kind",
+        "type": "character varying(50)",
+        "nullable": false
+      },
+      {
+        "name": "VersionId",
+        "type": "integer",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "VersionId"
+        ],
+        "parent": "artifact_content_versions",
         "parentColumns": [
           "Id"
         ]
@@ -954,6 +1371,157 @@
           "FloorId"
         ],
         "parent": "floors",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
+    "table": "guide_chat_messages",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "bigint",
+        "nullable": false
+      },
+      {
+        "name": "Answer",
+        "type": "character varying(4000)",
+        "nullable": false
+      },
+      {
+        "name": "ArtifactId",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "ContentTitle",
+        "type": "character varying(300)",
+        "nullable": true
+      },
+      {
+        "name": "ContentVersionId",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "ContentVersionNo",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "CreatedAt",
+        "type": "timestamptz",
+        "nullable": false
+      },
+      {
+        "name": "LanguageCode",
+        "type": "character varying(10)",
+        "nullable": false
+      },
+      {
+        "name": "MuseumId",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "Question",
+        "type": "character varying(1000)",
+        "nullable": false
+      },
+      {
+        "name": "Supported",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "UserId",
+        "type": "uuid",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "UserId"
+        ],
+        "parent": "Users",
+        "parentColumns": [
+          "Id"
+        ]
+      },
+      {
+        "columns": [
+          "ArtifactId"
+        ],
+        "parent": "artifacts",
+        "parentColumns": [
+          "Id"
+        ]
+      },
+      {
+        "columns": [
+          "MuseumId"
+        ],
+        "parent": "museums",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
+    "table": "incident_status_histories",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "ChangedAt",
+        "type": "timestamptz",
+        "nullable": false
+      },
+      {
+        "name": "ChangedBy",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "FromStatus",
+        "type": "character varying(20)",
+        "nullable": true
+      },
+      {
+        "name": "IncidentId",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "Note",
+        "type": "character varying(2000)",
+        "nullable": true
+      },
+      {
+        "name": "ToStatus",
+        "type": "character varying(20)",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "IncidentId"
+        ],
+        "parent": "operational_incidents",
         "parentColumns": [
           "Id"
         ]
@@ -1221,6 +1789,11 @@
         "nullable": false
       },
       {
+        "name": "ConnectorCode",
+        "type": "character varying(64)",
+        "nullable": true
+      },
+      {
         "name": "IndoorMapId",
         "type": "integer",
         "nullable": false
@@ -1255,6 +1828,94 @@
           "IndoorMapId"
         ],
         "parent": "indoor_maps",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
+    "table": "museum_categories",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "Code",
+        "type": "character varying(80)",
+        "nullable": false
+      },
+      {
+        "name": "CreatedAt",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "Description",
+        "type": "character varying(1000)",
+        "nullable": true
+      },
+      {
+        "name": "DisplayOrder",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "IsActive",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "Name",
+        "type": "character varying(120)",
+        "nullable": false
+      },
+      {
+        "name": "UpdatedAt",
+        "type": "timestamp with time zone",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": []
+  },
+  {
+    "table": "museum_category_assignments",
+    "columns": [
+      {
+        "name": "MuseumId",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "CategoryId",
+        "type": "integer",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "MuseumId",
+      "CategoryId"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "CategoryId"
+        ],
+        "parent": "museum_categories",
+        "parentColumns": [
+          "Id"
+        ]
+      },
+      {
+        "columns": [
+          "MuseumId"
+        ],
+        "parent": "museums",
         "parentColumns": [
           "Id"
         ]
@@ -1406,6 +2067,60 @@
     ]
   },
   {
+    "table": "museum_translations",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "Address",
+        "type": "character varying(500)",
+        "nullable": true
+      },
+      {
+        "name": "Description",
+        "type": "text",
+        "nullable": true
+      },
+      {
+        "name": "LanguageCode",
+        "type": "character varying(2)",
+        "nullable": false
+      },
+      {
+        "name": "MuseumId",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "Name",
+        "type": "character varying(200)",
+        "nullable": false
+      },
+      {
+        "name": "OpeningHours",
+        "type": "character varying(500)",
+        "nullable": true
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "MuseumId"
+        ],
+        "parent": "museums",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
     "table": "museums",
     "columns": [
       {
@@ -1483,6 +2198,178 @@
         ]
       }
     ]
+  },
+  {
+    "table": "notifications",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "bigint",
+        "nullable": false
+      },
+      {
+        "name": "ActionUrl",
+        "type": "character varying(500)",
+        "nullable": true
+      },
+      {
+        "name": "Body",
+        "type": "character varying(1000)",
+        "nullable": false
+      },
+      {
+        "name": "CreatedAt",
+        "type": "timestamptz",
+        "nullable": false
+      },
+      {
+        "name": "IsRead",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "MuseumId",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "ReadAt",
+        "type": "timestamptz",
+        "nullable": true
+      },
+      {
+        "name": "RecipientId",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "ReferenceId",
+        "type": "character varying(100)",
+        "nullable": true
+      },
+      {
+        "name": "ReferenceType",
+        "type": "character varying(50)",
+        "nullable": true
+      },
+      {
+        "name": "Title",
+        "type": "character varying(300)",
+        "nullable": false
+      },
+      {
+        "name": "Type",
+        "type": "character varying(50)",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "RecipientId"
+        ],
+        "parent": "Users",
+        "parentColumns": [
+          "Id"
+        ]
+      },
+      {
+        "columns": [
+          "MuseumId"
+        ],
+        "parent": "museums",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
+    "table": "operational_incidents",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "AiEventId",
+        "type": "bigint",
+        "nullable": true
+      },
+      {
+        "name": "ArtifactId",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "AssignedTo",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "Category",
+        "type": "character varying(40)",
+        "nullable": false
+      },
+      {
+        "name": "CreatedAt",
+        "type": "timestamptz",
+        "nullable": false
+      },
+      {
+        "name": "CreatedBy",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "Description",
+        "type": "character varying(4000)",
+        "nullable": false
+      },
+      {
+        "name": "MuseumId",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "ResolutionNote",
+        "type": "character varying(2000)",
+        "nullable": true
+      },
+      {
+        "name": "ResolvedAt",
+        "type": "timestamptz",
+        "nullable": true
+      },
+      {
+        "name": "Severity",
+        "type": "character varying(20)",
+        "nullable": false
+      },
+      {
+        "name": "Status",
+        "type": "character varying(20)",
+        "nullable": false
+      },
+      {
+        "name": "Title",
+        "type": "character varying(300)",
+        "nullable": false
+      },
+      {
+        "name": "UpdatedAt",
+        "type": "timestamptz",
+        "nullable": true
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": []
   },
   {
     "table": "payment_attempts",
@@ -1762,6 +2649,11 @@
         "nullable": false
       },
       {
+        "name": "CancelledAt",
+        "type": "timestamp with time zone",
+        "nullable": true
+      },
+      {
         "name": "CreatedAt",
         "type": "timestamp with time zone",
         "nullable": false
@@ -1770,6 +2662,11 @@
         "name": "Currency",
         "type": "character varying(3)",
         "nullable": false
+      },
+      {
+        "name": "DigitalCancelledAt",
+        "type": "timestamp with time zone",
+        "nullable": true
       },
       {
         "name": "ExpiresAt",
@@ -1807,6 +2704,11 @@
         "nullable": false
       },
       {
+        "name": "RefundedAmount",
+        "type": "numeric(18,2)",
+        "nullable": false
+      },
+      {
         "name": "ResourceIdsJson",
         "type": "text",
         "nullable": false
@@ -1827,8 +2729,8 @@
         "nullable": false
       },
       {
-        "name": "ValidityStartsAt",
-        "type": "text",
+        "name": "VisitDate",
+        "type": "date",
         "nullable": false
       }
     ],
@@ -2286,6 +3188,11 @@
         "nullable": true
       },
       {
+        "name": "ConfirmedQrScan",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
         "name": "IsSuccess",
         "type": "boolean",
         "nullable": false
@@ -2348,6 +3255,206 @@
         ]
       }
     ]
+  },
+  {
+    "table": "redeemed_vouchers",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "bigint",
+        "nullable": false
+      },
+      {
+        "name": "CheckoutRequestId",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "DiscountAmount",
+        "type": "numeric(18,2)",
+        "nullable": false
+      },
+      {
+        "name": "DiscountType",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "DiscountValue",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "MuseumId",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "Name",
+        "type": "character varying(120)",
+        "nullable": false
+      },
+      {
+        "name": "OfferId",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "OrderId",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "PointsCost",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "RequestId",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "Target",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "UserId",
+        "type": "uuid",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "UserId"
+        ],
+        "parent": "Users",
+        "parentColumns": [
+          "Id"
+        ]
+      },
+      {
+        "columns": [
+          "OrderId"
+        ],
+        "parent": "purchase_orders",
+        "parentColumns": [
+          "Id"
+        ]
+      },
+      {
+        "columns": [
+          "OfferId"
+        ],
+        "parent": "voucher_offers",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
+    "table": "report_requests",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "CompletedAt",
+        "type": "timestamptz",
+        "nullable": true
+      },
+      {
+        "name": "CreatedAt",
+        "type": "timestamptz",
+        "nullable": false
+      },
+      {
+        "name": "ErrorMessage",
+        "type": "character varying(1000)",
+        "nullable": true
+      },
+      {
+        "name": "FiltersJson",
+        "type": "character varying(1000)",
+        "nullable": true
+      },
+      {
+        "name": "Format",
+        "type": "character varying(20)",
+        "nullable": false
+      },
+      {
+        "name": "FromUtc",
+        "type": "timestamptz",
+        "nullable": false
+      },
+      {
+        "name": "MuseumId",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "ReportType",
+        "type": "character varying(30)",
+        "nullable": false
+      },
+      {
+        "name": "RequestedBy",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "Status",
+        "type": "character varying(20)",
+        "nullable": false
+      },
+      {
+        "name": "ToUtc",
+        "type": "timestamptz",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": []
+  },
+  {
+    "table": "RewardSettings",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "CorrectAnswerPoints",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "ScanPoints",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "TourPoints",
+        "type": "integer",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": []
   },
   {
     "table": "RoleClaims",
@@ -3227,6 +4334,11 @@
         "nullable": false
       },
       {
+        "name": "PreferredLanguage",
+        "type": "character varying(2)",
+        "nullable": false
+      },
+      {
         "name": "SecurityStamp",
         "type": "text",
         "nullable": true
@@ -3439,6 +4551,40 @@
     ]
   },
   {
+    "table": "visitor_home",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "Revision",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "SlidesJson",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "Title",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "TitleEn",
+        "type": "text",
+        "nullable": true
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": []
+  },
+  {
     "table": "visits",
     "columns": [
       {
@@ -3532,6 +4678,133 @@
           "TourId"
         ],
         "parent": "tours",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
+    "table": "voucher_offers",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "DiscountType",
+        "type": "text",
+        "nullable": false
+      },
+      {
+        "name": "DiscountValue",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "IsActive",
+        "type": "boolean",
+        "nullable": false
+      },
+      {
+        "name": "MuseumId",
+        "type": "integer",
+        "nullable": true
+      },
+      {
+        "name": "Name",
+        "type": "character varying(120)",
+        "nullable": false
+      },
+      {
+        "name": "PointsCost",
+        "type": "integer",
+        "nullable": false
+      },
+      {
+        "name": "Target",
+        "type": "text",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "MuseumId"
+        ],
+        "parent": "museums",
+        "parentColumns": [
+          "Id"
+        ]
+      }
+    ]
+  },
+  {
+    "table": "wallet_transactions",
+    "columns": [
+      {
+        "name": "Id",
+        "type": "uuid",
+        "nullable": false
+      },
+      {
+        "name": "Amount",
+        "type": "numeric(18,2)",
+        "nullable": false
+      },
+      {
+        "name": "CreatedAt",
+        "type": "timestamp with time zone",
+        "nullable": false
+      },
+      {
+        "name": "Currency",
+        "type": "character varying(3)",
+        "nullable": false
+      },
+      {
+        "name": "Description",
+        "type": "character varying(500)",
+        "nullable": false
+      },
+      {
+        "name": "OrderId",
+        "type": "uuid",
+        "nullable": true
+      },
+      {
+        "name": "Type",
+        "type": "character varying(20)",
+        "nullable": false
+      },
+      {
+        "name": "UserId",
+        "type": "uuid",
+        "nullable": false
+      }
+    ],
+    "primaryKey": [
+      "Id"
+    ],
+    "foreignKeys": [
+      {
+        "columns": [
+          "UserId"
+        ],
+        "parent": "Users",
+        "parentColumns": [
+          "Id"
+        ]
+      },
+      {
+        "columns": [
+          "OrderId"
+        ],
+        "parent": "purchase_orders",
         "parentColumns": [
           "Id"
         ]

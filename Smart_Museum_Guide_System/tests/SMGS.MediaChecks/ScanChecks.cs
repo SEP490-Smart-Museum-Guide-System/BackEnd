@@ -10,6 +10,7 @@ using SMGS.API.Controllers;
 using SMGS.Application.Interfaces;
 using SMGS.Application.DTOs.Common;
 using SMGS.Application.DTOs.Artifact;
+using SMGS.Application.DTOs.Monitoring;
 
 static class ScanChecks
 {
@@ -65,8 +66,43 @@ static class ScanChecks
         Check(http.Fields["quality"] == "preview" && http.Fields["capture_order"] == "ordered", "Scan: quality and capture order forwarded to AI");
         previousCalls = http.Calls;
         Check(await controller.Create(7, photos, null, null, quality: "invalid") is ObjectResult { StatusCode: 422 } && http.Calls == previousCalls, "Scan: invalid quality never reaches AI");
+
+        // Verify optional IAiMonitoringService records WF-01 scan events and deduplicates FAILED Status polls.
+        var spy = new ScanMonitoringSpy();
+        var monitoredController = new ArtifactScanController(scope, assetService, http, config, NullLogger<ArtifactScanController>.Instance, spy) {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = controller.HttpContext.User } }
+        };
+        http.Json = $"{{\"scanJobId\":\"{job}\",\"artifactId\":7,\"status\":\"QUEUED\"}}";
+        Check(await monitoredController.Create(7, photos, null, null) is ObjectResult { StatusCode: 202 }, "Monitored scan upload accepted");
+        http.Json = $"{{\"scanJobId\":\"{job}\",\"artifactId\":7,\"status\":\"FAILED\",\"error\":\"COLMAP failed\"}}";
+        Check(await monitoredController.Status(7, job, default) is OkObjectResult, "First FAILED poll ok");
+        Check(await monitoredController.Status(7, job, default) is OkObjectResult, "Second FAILED poll ok");
+        Check(spy.Events.Count == 2 && spy.Events[0].Action == "SubmitScan3D" && spy.Events[1].Action == "Scan3DStatus" && spy.Events[1].AutoCreateIncident,
+            "Scan gateway records SubmitScan3D + deduplicated FAILED Scan3DStatus incident once.");
+
+        var monController = new MonitoringController(spy, scope, http, config);
+        http.Status = HttpStatusCode.OK;
+        http.Json = "{\"status\":\"ok\",\"colmap_available\":true}";
+        Check(await monController.GetScanHealth() is OkObjectResult && http.LastPath == "/ready", "Monitoring scan-health proxies /ready via BE.");
+
         Console.WriteLine("PASS: scan gateway staff scope, cross-artifact save rejection, unfinished job rejection, internal auth failure.");
     }
+}
+sealed class ScanMonitoringSpy : IAiMonitoringService
+{
+    public List<RecordAiEventRequest> Events { get; } = new();
+    public Task<AiExecutionEventDto?> RecordEventAsync(RecordAiEventRequest request, CancellationToken ct = default)
+    {
+        Events.Add(request);
+        return Task.FromResult<AiExecutionEventDto?>(new AiExecutionEventDto(Events.Count, request.Service, request.Action, request.Status,
+            request.MuseumId, string.Empty, request.ArtifactId, string.Empty, request.UserId, request.LatencyMs, request.Summary, request.Detail, DateTime.UtcNow));
+    }
+    public Task<bool> HasEventMarkerAsync(string service, int? artifactId, string marker, CancellationToken ct = default)
+        => Task.FromResult(Events.Any(e => e.Service == service && e.ArtifactId == artifactId && (e.Detail?.Contains(marker) ?? false)));
+    public Task<ResponseDto<PaginatedResponseDto<AiExecutionEventDto>>> GetEventsAsync(string? service, string? status, int? museumId, int page, int pageSize, Guid callerId, bool isPrivileged, DateTime? from = null, DateTime? to = null, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<ResponseDto<PaginatedResponseDto<OperationalIncidentDto>>> GetIncidentsAsync(string? status, string? category, int? museumId, int page, int pageSize, Guid callerId, bool isPrivileged, DateTime? from = null, DateTime? to = null, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<ResponseDto<OperationalIncidentDto>> CreateIncidentAsync(CreateIncidentRequest request, Guid callerId, bool isPrivileged, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<ResponseDto<OperationalIncidentDto>> UpdateIncidentStatusAsync(int id, UpdateIncidentStatusRequest request, Guid staffId, CancellationToken ct = default) => throw new NotImplementedException();
 }
 public class ScanScopeProxy : DispatchProxy
 {
