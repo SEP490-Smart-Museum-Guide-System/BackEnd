@@ -15,6 +15,7 @@ using SMGS.Domain.Entities;
 using SMGS.Infrastructure;
 using SMGS.Infrastructure.Data;
 using SMGS.Infrastructure.Identity;
+using SMGS.Infrastructure.Services;
 
 internal static class HttpChecks
 {
@@ -60,6 +61,8 @@ internal static class HttpChecks
             start.Environment["ConnectionStrings__DefaultConnection"] = connection.ConnectionString;
             start.Environment["JwtSettings__Key"] = config["JwtSettings:Key"];
             start.Environment["Logging__LogLevel__Default"] = "Error";
+            start.Environment["Logging__EventLog__LogLevel__Default"] = "None";
+            start.Environment["AccountMail__Host"] = "";
             api = Process.Start(start) ?? throw new Exception("Cannot start isolated API.");
             // Drain redirected pipes; auth data and test tokens are never printed.
             var output = api.StandardOutput.ReadToEndAsync(); var errors = api.StandardError.ReadToEndAsync();
@@ -102,7 +105,8 @@ internal static class HttpChecks
             Check((await http.PostAsJsonAsync("/api/auth/register", request)).StatusCode == HttpStatusCode.BadRequest, "Duplicate registration accepted.");
             var login = await http.PostAsJsonAsync("/api/auth/login", new { request.email, request.password });
             Check(login.StatusCode == HttpStatusCode.OK, "HTTP login failed.");
-            Check((await login.Content.ReadFromJsonAsync<ResponseDto<TokenResponseDto>>())!.Data!.Roles.Single() == "Visitor", "HTTP login role mismatch.");
+            var authenticated = (await login.Content.ReadFromJsonAsync<ResponseDto<TokenResponseDto>>())!.Data!;
+            Check(authenticated.Roles.Single() == "Visitor", "HTTP login role mismatch.");
             Check((await http.PostAsJsonAsync("/api/auth/login", new { request.email, password = request.password.Trim() })).StatusCode == HttpStatusCode.Unauthorized,
                 "Password whitespace must be preserved.");
             var adminLogin = await http.PostAsJsonAsync("/api/auth/login", new { email = staff.Email, password = " TestPass1 " });
@@ -127,6 +131,59 @@ internal static class HttpChecks
                 audit.Items.All(row => row.ActorId == staff.Id) &&
                 audit.Items.Select(row => row.Outcome).Order().SequenceEqual(["failed", "success", "success"]),
                 "Admin login logs must identify the account for accepted and rejected credentials.");
+            using var anonymousChange = await http.PostAsJsonAsync("/api/auth/change-password", new { currentPassword = request.password });
+            Check(anonymousChange.StatusCode == HttpStatusCode.Unauthorized, "Anonymous callers must not request password changes.");
+            var visitor = (await users.FindByEmailAsync(request.email))!;
+            var codes = scope.ServiceProvider.GetRequiredService<AccountCodes>();
+            var verificationCode = (await codes.IssueAsync(visitor, "verify-email", default))!;
+            Check(await codes.IssueAsync(visitor, "verify-email", default) is null, "Resending too soon issued another code.");
+            var wrongCode = verificationCode == "000000" ? "000001" : "000000";
+            using var wrongVerification = await http.PostAsJsonAsync("/api/auth/verify-email", new { request.email, code = wrongCode });
+            Check(wrongVerification.StatusCode == HttpStatusCode.BadRequest, "Wrong verification code accepted.");
+            using var verified = await http.PostAsJsonAsync("/api/auth/verify-email", new { request.email, code = verificationCode });
+            Check(verified.IsSuccessStatusCode, "Valid verification code rejected.");
+            await db.Entry(visitor).ReloadAsync();
+            Check(visitor.EmailConfirmed, "Email verification did not persist.");
+
+            var changeCode = (await codes.IssueAsync(visitor, "change-password", default))!;
+            using var wrongPurpose = await http.PostAsJsonAsync("/api/auth/reset-password",
+                new { request.email, code = changeCode, newPassword = "Different123" });
+            Check(wrongPurpose.StatusCode == HttpStatusCode.BadRequest, "A password-change code was accepted for recovery.");
+            using var changeRequest = new HttpRequestMessage(HttpMethod.Post, "/api/auth/confirm-password-change")
+            {
+                Content = JsonContent.Create(new { code = changeCode, newPassword = "Different123" })
+            };
+            changeRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authenticated.AccessToken);
+            using var changed = await http.SendAsync(changeRequest);
+            Check(changed.IsSuccessStatusCode, "Valid password-change code rejected.");
+            Check(!await db.Set<IdentityUserToken<Guid>>().AnyAsync(row => row.UserId == visitor.Id && row.Name == "ActiveSession"),
+                "Password change did not revoke the active session.");
+
+            await db.Entry(visitor).ReloadAsync();
+            var resetCode = (await codes.IssueAsync(visitor, "reset-password", default))!;
+            using var reset = await http.PostAsJsonAsync("/api/auth/reset-password",
+                new { request.email, code = resetCode, newPassword = "Recovered123" });
+            Check(reset.IsSuccessStatusCode, "Valid password reset code rejected.");
+            using var recoveredLogin = await http.PostAsJsonAsync("/api/auth/login", new { request.email, password = "Recovered123" });
+            Check(recoveredLogin.IsSuccessStatusCode, "New password could not be used to sign in.");
+            using var reusedReset = await http.PostAsJsonAsync("/api/auth/reset-password",
+                new { request.email, code = resetCode, newPassword = "Another123" });
+            Check(reusedReset.StatusCode == HttpStatusCode.BadRequest, "Password reset code could be reused.");
+            await db.Entry(staff).ReloadAsync();
+            staff.EmailConfirmed = true;
+            Check((await users.UpdateAsync(staff)).Succeeded, "Could not confirm fixture staff email.");
+            var staffCode = (await codes.IssueAsync(staff, "reset-password", default))!;
+            var invalidStaffCode = staffCode == "000000" ? "000001" : "000000";
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                using var failedAttempt = await http.PostAsJsonAsync("/api/auth/reset-password",
+                    new { email = staff.Email, code = invalidStaffCode, newPassword = "Another123" });
+                Check(failedAttempt.StatusCode == HttpStatusCode.BadRequest, "Wrong reset code accepted.");
+            }
+            using var lockedCode = await http.PostAsJsonAsync("/api/auth/reset-password",
+                new { email = staff.Email, code = staffCode, newPassword = "Another123" });
+            Check(lockedCode.StatusCode == HttpStatusCode.BadRequest, "Reset code still worked after five failed attempts.");
+            Console.WriteLine("PASS: email verification, password change and reset codes, resend cooldown, purpose, replay, attempt limit and session revocation.");
             Console.WriteLine("PASS: real HTTP register/login, PostgreSQL Identity, duplicate/invalid credentials, password whitespace, Visitor-only registration, 24-hour JWT, session replacement and CORS allow/deny.");
             if (hold)
             {

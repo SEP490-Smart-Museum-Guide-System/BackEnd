@@ -34,6 +34,17 @@ Register trả HTTP 201; login trả HTTP 200. Cả hai dùng cùng response:
 }
 ```
 
+## Email tài khoản
+
+Đăng ký gửi mã xác thực gồm 6 chữ số và cấp phiên đăng nhập cho khách tham quan. Người dùng nhập mã trong ứng dụng hoặc yêu cầu gửi lại.
+
+- `POST /api/auth/resend-verification` nhận `email`. `POST /api/auth/verify-email` nhận `email` và `code`.
+- `POST /api/auth/forgot-password` nhận `email`. `POST /api/auth/reset-password` nhận `email`, `code` và `newPassword`.
+- `POST /api/auth/change-password` nhận `currentPassword`. `POST /api/auth/confirm-password-change` nhận `code` và `newPassword`. Cả hai yêu cầu Bearer token.
+- Mã có hiệu lực 10 phút, dùng một lần, tối đa 5 lần nhập sai và cách lần gửi lại ít nhất 60 giây. Mã mới thay thế mã cũ. Đổi hoặc đặt lại mật khẩu thành công sẽ thu hồi phiên đăng nhập cũ.
+
+Cấu hình SMTP bằng `AccountMail__Host`, `AccountMail__Port` (mặc định 587), `AccountMail__From`, `AccountMail__Username` và `AccountMail__Password`. SMTP cần hỗ trợ STARTTLS.
+
 Expiration chỉ minh họa, server trả thời gian thực. Roles là role đã gán trong Identity. Các role nghiệp vụ: Admin, Museum Staff, Staff, Curator. Lỗi validation/đăng ký trùng/password policy: HTTP 400. Sai email/mật khẩu hoặc tài khoản đang lockout: HTTP 401 với thông báo chung, không cấp JWT. Identity khóa tài khoản sau 5 lần sai theo cấu hình hiện có.
 
 ## Cấu hình
