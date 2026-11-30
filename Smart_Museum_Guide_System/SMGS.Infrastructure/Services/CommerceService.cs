@@ -174,9 +174,9 @@ public partial class CommerceService(ApplicationDbContext db,
         var transactions = await db.WalletTransactions.AsNoTracking().Where(t => t.UserId == user)
             .OrderByDescending(t => t.CreatedAt).Take(100).ToListAsync();
         var balances = await db.WalletTransactions.AsNoTracking().Where(t => t.UserId == user)
-            .GroupBy(t => t.Currency).Select(g => new WalletBalance(g.Key, g.Sum(t => t.Amount)))
+            .GroupBy(t => t.Currency).Select(g => new { Currency = g.Key, Balance = g.Sum(t => t.Amount) })
             .OrderBy(x => x.Currency).ToListAsync();
-        return new(balances, transactions);
+        return new(balances.Select(x => new WalletBalance(x.Currency, x.Balance)).ToList(), transactions);
     }
 
     public async Task<PaymentAttempt> PayWithWallet(Guid orderId, Guid buyer)
