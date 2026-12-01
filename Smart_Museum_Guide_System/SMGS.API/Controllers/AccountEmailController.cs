@@ -38,7 +38,7 @@ public sealed class AccountEmailController(UserManager<ApplicationUser> users,
         if (user is { IsActive: true } && user.EmailConfirmed == (action == Recovery))
             await SendEmailAsync(codes, mail, user, action, logger, ct);
 
-        return Ok(ResponseDto<object>.Success(null!, "Nếu tài khoản đủ điều kiện, bạn sẽ nhận được mã qua email."));
+        return Ok(ResponseDto<bool>.Success(true, "Nếu tài khoản đủ điều kiện, bạn sẽ nhận được mã qua email."));
     }
 
     [Authorize]
@@ -53,7 +53,7 @@ public sealed class AccountEmailController(UserManager<ApplicationUser> users,
             return BadRequest(ResponseDto<object>.Fail("Vui lòng xác thực email trước khi đổi mật khẩu.", 400));
 
         return await SendEmailAsync(codes, mail, user, Change, logger, ct)
-            ? Ok(ResponseDto<object>.Success(null!, "Hãy kiểm tra email để lấy mã đổi mật khẩu."))
+            ? Ok(ResponseDto<bool>.Success(true, "Hãy kiểm tra email để lấy mã đổi mật khẩu."))
             : MailUnavailable();
     }
 
@@ -93,13 +93,10 @@ public sealed class AccountEmailController(UserManager<ApplicationUser> users,
             return BadRequest(ResponseDto<object>.Fail(error, 400));
         }
 
-        if (purpose != Confirmation)
-        {
-            await db.Set<IdentityUserToken<Guid>>().Where(row => row.UserId == user.Id &&
-                row.LoginProvider == "SMGS" && row.Name == "ActiveSession").ExecuteDeleteAsync(ct);
-        }
+        await db.Set<IdentityUserToken<Guid>>().Where(row => row.UserId == user.Id &&
+            row.LoginProvider == "SMGS" && row.Name == "ActiveSession").ExecuteDeleteAsync(ct);
         await transaction.CommitAsync(ct);
-        return Ok(ResponseDto<object>.Success(null!, purpose == Confirmation
+        return Ok(ResponseDto<bool>.Success(true, purpose == Confirmation
             ? "Đã xác thực email." : "Đã cập nhật mật khẩu. Vui lòng đăng nhập lại."));
     }
 

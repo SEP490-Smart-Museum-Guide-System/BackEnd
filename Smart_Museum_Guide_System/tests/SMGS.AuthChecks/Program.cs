@@ -86,8 +86,12 @@ registrationRepo.CreationSucceeds = true;
 var registered = await registrationService.RegisterAsync(registration);
 Check(registered.StatusCode == 201 && registered.Data?.FullName == "New Visitor",
     "Registration must return 201 with normalized profile.");
-var registeredPrincipal = handler.ValidateToken(registered.Data!.AccessToken, settings.CreateValidationParameters(), out _);
-Check(registeredPrincipal.FindFirstValue(ClaimTypes.Email) == registration.Email, "Registration JWT email mismatch.");
+Check(registrationRepo.RoleReads == 0, "Registration must not create a session.");
+var pendingLogin = await registrationService.LoginAsync(new LoginRequestDto
+{
+    Email = registration.Email, Password = registration.Password
+});
+Check(pendingLogin.StatusCode == 403 && pendingLogin.Data is null, "Unverified visitors must not get a session.");
 var createCalls = registrationRepo.CreateCalls;
 var duplicate = await registrationService.RegisterAsync(registration);
 Check(duplicate.StatusCode == 400 && duplicate.Data is null && registrationRepo.CreateCalls == createCalls,
@@ -166,7 +170,7 @@ if (args.Contains("--http")) await HttpChecks.RunAsync(args.Contains("--hold"));
 
 sealed class TestUserRepository : IUserRepository
 {
-    public UserAccountDto User { get; private set; } = new(Guid.NewGuid(), "visitor@example.com", "Museum Visitor");
+    public UserAccountDto User { get; private set; } = new(Guid.NewGuid(), "visitor@example.com", "Museum Visitor", true);
     public bool Exists { get; set; } = true;
     public bool PasswordValid { get; set; } = true;
     public bool CreationSucceeds { get; set; } = true;
@@ -176,7 +180,7 @@ sealed class TestUserRepository : IUserRepository
         CreateCalls++;
         if (!CreationSucceeds)
             return Task.FromResult<(UserAccountDto?, IEnumerable<string>)>((null, new[] { "Identity validation failed." }));
-        User = new(Guid.NewGuid(), email, fullName);
+        User = new(Guid.NewGuid(), email, fullName, false);
         Exists = true;
         return Task.FromResult<(UserAccountDto?, IEnumerable<string>)>((User, Array.Empty<string>()));
     }

@@ -10,4 +10,4 @@ public interface IUserRepository
     Task<bool> IsActiveSessionAsync(Guid userId, Guid sessionId, CancellationToken ct);
 }
 
-public record UserAccountDto(Guid Id, string Email, string FullName);
+public record UserAccountDto(Guid Id, string Email, string FullName, bool EmailConfirmed);

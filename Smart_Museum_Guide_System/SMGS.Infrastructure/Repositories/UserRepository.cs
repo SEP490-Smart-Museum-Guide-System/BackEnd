@@ -14,7 +14,7 @@ public class UserRepository(UserManager<ApplicationUser> userManager,
     public async Task<UserAccountDto?> FindByEmailAsync(string email)
     {
         var user = await userManager.FindByEmailAsync(email);
-        return user is null ? null : new(user.Id, user.Email!, user.FullName);
+        return user is null ? null : new(user.Id, user.Email!, user.FullName, user.EmailConfirmed);
     }
 
     public async Task<(UserAccountDto? User, IEnumerable<string> Errors)> CreateWithPasswordAsync(
@@ -33,7 +33,7 @@ public class UserRepository(UserManager<ApplicationUser> userManager,
                 return (null, result.Errors.Select(error => error.Description).ToArray());
 
             await transaction.CommitAsync();
-            return (new UserAccountDto(user.Id, user.Email!, user.FullName), Array.Empty<string>());
+            return (new UserAccountDto(user.Id, user.Email!, user.FullName, user.EmailConfirmed), Array.Empty<string>());
         }
         catch (DbUpdateException exception) when (exception.InnerException is PostgresException
             { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "EmailIndex" or "UserNameIndex" })
@@ -69,7 +69,9 @@ public class UserRepository(UserManager<ApplicationUser> userManager,
         return db.Set<IdentityUserToken<Guid>>().AnyAsync(token =>
             token.UserId == userId && token.LoginProvider == SessionProvider &&
             token.Name == SessionName && token.Value == value &&
-            db.Users.Any(user => user.Id == userId && user.IsActive), ct);
+            db.Users.Any(user => user.Id == userId && user.IsActive &&
+                (user.EmailConfirmed || !db.UserRoles.Any(membership => membership.UserId == user.Id &&
+                    db.Roles.Any(role => role.Id == membership.RoleId && role.Name == RoleNames.Visitor)))), ct);
     }
 
     public async Task<IList<string>> GetRolesAsync(Guid userId)
