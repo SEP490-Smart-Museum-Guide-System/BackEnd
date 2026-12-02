@@ -51,8 +51,11 @@ public static class CommerceConfiguration
             e.Property(x => x.Amount).HasPrecision(18, 2);
             e.Property(x => x.Currency).HasMaxLength(3);
             e.Property(x => x.GroupKeyHash).HasMaxLength(64);
+            e.Property(x => x.CheckoutRequestHash).HasMaxLength(64);
             e.Property(x => x.RefundedAmount).HasPrecision(18, 2);
             e.HasIndex(x => x.GroupKeyHash).IsUnique();
+            e.HasIndex(x => new { x.BuyerId, x.CheckoutRequestId }, "IX_purchase_orders_BuyerId_CheckoutRequestId")
+                .IsUnique().HasFilter("\"CheckoutRequestId\" IS NOT NULL");
             e.HasIndex(x => new { x.BuyerId, x.CreatedAt });
             e.HasIndex(x => new { x.MuseumId, x.PaidAt });
             e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.BuyerId).OnDelete(DeleteBehavior.Restrict);
