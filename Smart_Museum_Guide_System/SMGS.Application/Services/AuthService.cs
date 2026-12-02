@@ -10,20 +10,21 @@ namespace SMGS.Application.Services;
 
 public class AuthService(IUserRepository userRepo, ITokenService tokenService, LoginAuditIdentity? audit = null) : IAuthService
 {
-    public async Task<ResponseDto<TokenResponseDto>> RegisterAsync(RegisterRequestDto dto)
+    public async Task<ResponseDto<RegistrationResponseDto>> RegisterAsync(RegisterRequestDto dto)
     {
         if (!Validator.TryValidateObject(dto, new ValidationContext(dto), null, validateAllProperties: true))
-            return ResponseDto<TokenResponseDto>.Fail("Thông tin đăng ký không hợp lệ.", 400);
+            return ResponseDto<RegistrationResponseDto>.Fail("Thông tin đăng ký không hợp lệ.", 400);
 
         var email = dto.Email.Trim();
         if (await userRepo.FindByEmailAsync(email) is not null)
-            return ResponseDto<TokenResponseDto>.Fail("Email đã được sử dụng.", 400);
+            return ResponseDto<RegistrationResponseDto>.Fail("Email đã được sử dụng.", 400);
 
         var (user, errors) = await userRepo.CreateWithPasswordAsync(email, dto.FullName.Trim(), dto.Password);
         if (user is null)
-            return ResponseDto<TokenResponseDto>.Fail($"Đăng ký thất bại: {string.Join(", ", errors)}", 400);
+            return ResponseDto<RegistrationResponseDto>.Fail($"Đăng ký thất bại: {string.Join(", ", errors)}", 400);
 
-        return ResponseDto<TokenResponseDto>.Success(await BuildTokenResponseAsync(user), "Đăng ký thành công.", 201);
+        return ResponseDto<RegistrationResponseDto>.Success(
+            new RegistrationResponseDto(user.Email, user.FullName), "Đăng ký thành công.", 201);
     }
 
     public async Task<ResponseDto<TokenResponseDto>> LoginAsync(LoginRequestDto dto)
@@ -44,9 +45,12 @@ public class AuthService(IUserRepository userRepo, ITokenService tokenService, L
             audit.FullName = user.FullName;
             audit.Roles = roles;
         }
-        return valid
-            ? ResponseDto<TokenResponseDto>.Success(await BuildTokenResponseAsync(user, roles), "Đăng nhập thành công.")
-            : ResponseDto<TokenResponseDto>.Fail("Email hoặc mật khẩu không đúng.", 401);
+        if (!valid)
+            return ResponseDto<TokenResponseDto>.Fail("Email hoặc mật khẩu không đúng.", 401);
+        if (!user.EmailConfirmed && roles?.Contains(RoleNames.Visitor) == true)
+            return ResponseDto<TokenResponseDto>.Fail("Vui lòng xác thực email trước khi đăng nhập.", 403);
+
+        return ResponseDto<TokenResponseDto>.Success(await BuildTokenResponseAsync(user, roles), "Đăng nhập thành công.");
     }
 
     private async Task<TokenResponseDto> BuildTokenResponseAsync(UserAccountDto user, IList<string>? roles = null)

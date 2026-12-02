@@ -6,6 +6,6 @@ namespace SMGS.Application.Interfaces;
 
 public interface IAuthService
 {
-    Task<ResponseDto<TokenResponseDto>> RegisterAsync(RegisterRequestDto dto);
+    Task<ResponseDto<RegistrationResponseDto>> RegisterAsync(RegisterRequestDto dto);
     Task<ResponseDto<TokenResponseDto>> LoginAsync(LoginRequestDto dto);
 }

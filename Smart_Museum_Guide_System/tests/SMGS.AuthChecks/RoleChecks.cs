@@ -77,15 +77,14 @@ internal static class RoleChecks
             var assignedRoles = await users.GetRolesAsync(user);
             if (assignedRoles.Count != 1 || assignedRoles[0] != RoleNames.Visitor)
                 throw new Exception("New account must have exactly the Visitor role.");
+            if (!(await users.ConfirmEmailAsync(user, await users.GenerateEmailConfirmationTokenAsync(user))).Succeeded)
+                throw new Exception("Could not confirm visitor email.");
             var login = await auth.LoginAsync(new LoginRequestDto { Email = request.Email, Password = request.Password });
             if (login.StatusCode != 200) throw new Exception("Visitor login failed.");
             var jwt = scope.ServiceProvider.GetRequiredService<IOptions<JwtSettings>>().Value;
-            foreach (var token in new[] { registered.Data!.AccessToken, login.Data!.AccessToken })
-            {
-                var principal = new JwtSecurityTokenHandler().ValidateToken(token, jwt.CreateValidationParameters(), out _);
-                if (!principal.IsInRole(RoleNames.Visitor) || requiredRoles.Skip(1).Any(principal.IsInRole))
-                    throw new Exception("JWT must contain Visitor without elevated roles.");
-            }
+            var principal = new JwtSecurityTokenHandler().ValidateToken(login.Data!.AccessToken, jwt.CreateValidationParameters(), out _);
+            if (!principal.IsInRole(RoleNames.Visitor) || requiredRoles.Skip(1).Any(principal.IsInRole))
+                throw new Exception("JWT must contain Visitor without elevated roles.");
             Console.WriteLine("PASS: all five database roles, default Visitor membership/JWT and registration rollback on role failure.");
         }
         finally

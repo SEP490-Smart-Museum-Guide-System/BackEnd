@@ -12,6 +12,7 @@ using Npgsql;
 using SMGS.Application.DTOs.Auth.Response;
 using SMGS.Application.DTOs.Common;
 using SMGS.Domain.Entities;
+using SMGS.Domain.Interfaces;
 using SMGS.Infrastructure;
 using SMGS.Infrastructure.Data;
 using SMGS.Infrastructure.Identity;
@@ -97,16 +98,15 @@ internal static class HttpChecks
             var request = new { email = "visitor@auth-test.invalid", fullName = "Ngọc An", password = " TestPass1 ", roles = new[] { "Admin" } };
             var registration = await http.PostAsJsonAsync("/api/auth/register", request);
             Check(registration.StatusCode == HttpStatusCode.Created, "HTTP registration failed.");
-            var registered = (await registration.Content.ReadFromJsonAsync<ResponseDto<TokenResponseDto>>())!.Data!;
-            var registeredJwt = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(registered.AccessToken);
-            Check(registeredJwt.ValidTo - registeredJwt.ValidFrom == TimeSpan.FromDays(1), "Registration JWT must last one day.");
-            Check(registered.Roles.SequenceEqual(new[] { "Visitor" }) && registered.FullName == request.fullName
-                && !string.IsNullOrEmpty(registered.AccessToken) && registered.AccessTokenExpiration > DateTime.UtcNow, "Incomplete/privileged registration response.");
+            using var registrationJson = System.Text.Json.JsonDocument.Parse(await registration.Content.ReadAsStringAsync());
+            var registered = registrationJson.RootElement.GetProperty("data");
+            Check(registered.GetProperty("email").GetString() == request.email &&
+                registered.GetProperty("fullName").GetString() == request.fullName,
+                "Registration must return the created profile.");
+            Check(!registered.TryGetProperty("accessToken", out _), "Registration issued a token.");
             Check((await http.PostAsJsonAsync("/api/auth/register", request)).StatusCode == HttpStatusCode.BadRequest, "Duplicate registration accepted.");
-            var login = await http.PostAsJsonAsync("/api/auth/login", new { request.email, request.password });
-            Check(login.StatusCode == HttpStatusCode.OK, "HTTP login failed.");
-            var authenticated = (await login.Content.ReadFromJsonAsync<ResponseDto<TokenResponseDto>>())!.Data!;
-            Check(authenticated.Roles.Single() == "Visitor", "HTTP login role mismatch.");
+            using var pendingLogin = await http.PostAsJsonAsync("/api/auth/login", new { request.email, request.password });
+            Check(pendingLogin.StatusCode == HttpStatusCode.Forbidden, "Unverified visitor was allowed to log in.");
             Check((await http.PostAsJsonAsync("/api/auth/login", new { request.email, password = request.password.Trim() })).StatusCode == HttpStatusCode.Unauthorized,
                 "Password whitespace must be preserved.");
             var adminLogin = await http.PostAsJsonAsync("/api/auth/login", new { email = staff.Email, password = " TestPass1 " });
@@ -134,6 +134,11 @@ internal static class HttpChecks
             using var anonymousChange = await http.PostAsJsonAsync("/api/auth/change-password", new { currentPassword = request.password });
             Check(anonymousChange.StatusCode == HttpStatusCode.Unauthorized, "Anonymous callers must not request password changes.");
             var visitor = (await users.FindByEmailAsync(request.email))!;
+            var sessions = scope.ServiceProvider.GetRequiredService<IUserRepository>();
+            var oldSession = Guid.NewGuid();
+            await sessions.SetActiveSessionAsync(visitor.Id, oldSession);
+            Check(!await sessions.IsActiveSessionAsync(visitor.Id, oldSession, default),
+                "An old session let an unverified visitor through.");
             var codes = scope.ServiceProvider.GetRequiredService<AccountCodes>();
             var verificationCode = (await codes.IssueAsync(visitor, "verify-email", default))!;
             Check(await codes.IssueAsync(visitor, "verify-email", default) is null, "Resending too soon issued another code.");
@@ -142,8 +147,18 @@ internal static class HttpChecks
             Check(wrongVerification.StatusCode == HttpStatusCode.BadRequest, "Wrong verification code accepted.");
             using var verified = await http.PostAsJsonAsync("/api/auth/verify-email", new { request.email, code = verificationCode });
             Check(verified.IsSuccessStatusCode, "Valid verification code rejected.");
+            Check((await verified.Content.ReadFromJsonAsync<ResponseDto<bool>>())?.Data == true,
+                "Verification response must contain a result the app can read.");
             await db.Entry(visitor).ReloadAsync();
             Check(visitor.EmailConfirmed, "Email verification did not persist.");
+            Check(!await sessions.IsActiveSessionAsync(visitor.Id, oldSession, default),
+                "Verification reactivated a pre-existing session.");
+            using var login = await http.PostAsJsonAsync("/api/auth/login", new { request.email, request.password });
+            Check(login.StatusCode == HttpStatusCode.OK, "Verified visitor could not log in.");
+            var authenticated = (await login.Content.ReadFromJsonAsync<ResponseDto<TokenResponseDto>>())!.Data!;
+            Check(authenticated.Roles.Single() == "Visitor", "HTTP login role mismatch.");
+            var visitorJwt = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(authenticated.AccessToken);
+            Check(visitorJwt.ValidTo - visitorJwt.ValidFrom == TimeSpan.FromDays(1), "Login JWT must last one day.");
 
             var changeCode = (await codes.IssueAsync(visitor, "change-password", default))!;
             using var wrongPurpose = await http.PostAsJsonAsync("/api/auth/reset-password",
