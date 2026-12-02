@@ -47,6 +47,9 @@ public class PurchaseOrder
     public DateTime? PaidAt { get; set; }
     public DateTime? ExpiresAt { get; set; }
     public string? GroupKeyHash { get; set; }
+    // Stable client supplied key used to replay order creation after a lost response.
+    public Guid? CheckoutRequestId { get; set; }
+    public string? CheckoutRequestHash { get; set; }
     public decimal RefundedAmount { get; set; }
     public DateTime? CancelledAt { get; set; }
     public DateTime? DigitalCancelledAt { get; set; }

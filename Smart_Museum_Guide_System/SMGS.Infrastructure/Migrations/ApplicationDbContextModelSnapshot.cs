@@ -2036,6 +2036,13 @@ namespace SMGS.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("CheckoutRequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CheckoutRequestHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<string>("Currency")
                         .IsRequired()
                         .HasColumnType("text");
@@ -2155,6 +2162,11 @@ namespace SMGS.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("GroupKeyHash")
+                        .IsUnique();
+
+                    b.HasIndex("BuyerId", "CheckoutRequestId")
+                        .HasDatabaseName("IX_purchase_orders_BuyerId_CheckoutRequestId")
+                        .HasFilter("\"CheckoutRequestId\" IS NOT NULL")
                         .IsUnique();
 
                     b.HasIndex("ProductId");

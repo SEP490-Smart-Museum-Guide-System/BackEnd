@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using SMGS.Application.DTOs.Commerce;
 using SMGS.Application.Interfaces;
 using SMGS.Domain.Entities;
@@ -104,8 +105,44 @@ public partial class CommerceService(ApplicationDbContext db,
 
     public Task<OrderResponse> CreateOrder(OrderRequest r, Guid buyer) => CreateOrderCore(r, buyer, null, null, null);
 
+    private static string CheckoutRequestHash(OrderRequest r, Guid buyer, int? museumId, int? quantity, int? digitalProductId)
+    {
+        var canonical = JsonSerializer.Serialize(new
+        {
+            BuyerId = buyer,
+            MuseumId = museumId,
+            ProductId = r.ProductId,
+            Quantity = quantity,
+            DigitalProductId = digitalProductId,
+            r.VisitDate,
+            r.VoucherId,
+            BuyerName = r.BuyerName?.Trim(),
+            BuyerDetails = r.BuyerDetails?.OrderBy(x => x.Key, StringComparer.Ordinal)
+                .Select(x => new { x.Key, x.Value }).ToArray()
+        });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
+    private async Task<OrderResponse?> ReplayCheckout(Guid buyer, Guid requestId, string requestHash)
+    {
+        var existing = await db.PurchaseOrders.AsNoTracking()
+            .SingleOrDefaultAsync(o => o.BuyerId == buyer && o.CheckoutRequestId == requestId);
+        if (existing is null) return null;
+        if (!string.Equals(existing.CheckoutRequestHash, requestHash, StringComparison.Ordinal))
+            throw new CommerceException("Mã checkout này đã được dùng cho nội dung đơn hàng khác.", 409);
+
+        var discount = await db.Set<RedeemedVoucher>().AsNoTracking()
+            .Where(v => v.OrderId == existing.Id).Select(v => (decimal?)v.DiscountAmount).SingleOrDefaultAsync();
+        return Map(existing) with { VoucherDiscount = discount ?? 0m };
+    }
+
     private async Task<OrderResponse> CreateOrderCore(OrderRequest r, Guid buyer, int? museumId, int? quantity, int? digitalProductId)
     {
+        if (r.CheckoutRequestId is not Guid checkoutRequestId || checkoutRequestId == Guid.Empty)
+            throw new CommerceException("CheckoutRequestId là bắt buộc và không được để trống.");
+        var requestHash = CheckoutRequestHash(r, buyer, museumId, quantity, digitalProductId);
+        if (await ReplayCheckout(buyer, checkoutRequestId, requestHash) is { } replay) return replay;
+
         if (r.BuyerDetails == null || r.BuyerDetails.Count > 30 || r.BuyerDetails.Any(k => k.Key.Length > 100 || k.Value == null || k.Value.Length > 2000))
             throw new CommerceException("Thông tin người mua quá dài hoặc không hợp lệ.");
         var kind = quantity.HasValue ? AdmissionKind : "digital";
@@ -125,7 +162,13 @@ public partial class CommerceService(ApplicationDbContext db,
         EnsureBookingUsable(r.VisitDate, quantity.HasValue ? Math.Min(24, p.ValidityHours.Value) : p.ValidityHours.Value);
         if (!await db.Museums.AnyAsync(m => m.Id == p.MuseumId && m.IsActive)) throw new CommerceException("Bảo tàng ngừng hoạt động.", 409);
         var digitalAmount = p.Kind == "digital" ? p.Price : 0m;
-        await using var voucherTransaction = r.VoucherId.HasValue ? await db.Database.BeginTransactionAsync() : null;
+        // A transaction plus the database unique index makes concurrent retries converge on one order.
+        await using var checkoutTransaction = await db.Database.BeginTransactionAsync();
+        if (await ReplayCheckout(buyer, checkoutRequestId, requestHash) is { } transactionReplay)
+        {
+            await checkoutTransaction.RollbackAsync();
+            return transactionReplay;
+        }
         RedeemedVoucher? voucher = null;
         if (r.VoucherId is long voucherId)
         {
@@ -134,9 +177,12 @@ public partial class CommerceService(ApplicationDbContext db,
                 ?? throw new CommerceException("Không tìm thấy voucher của bạn.", 404);
             if (voucher.OrderId is Guid existingOrderId)
             {
-                if (r.CheckoutRequestId is Guid operationId && operationId != Guid.Empty && voucher.CheckoutRequestId == operationId)
+                if (voucher.CheckoutRequestId == checkoutRequestId)
                 {
                     var existing = await db.PurchaseOrders.AsNoTracking().SingleAsync(x => x.Id == existingOrderId);
+                    if (existing.CheckoutRequestHash != requestHash)
+                        throw new CommerceException("Mã checkout này đã được dùng cho nội dung đơn hàng khác.", 409);
+                    await checkoutTransaction.RollbackAsync();
                     return Map(existing) with { VoucherDiscount = voucher.DiscountAmount };
                 }
                 throw new CommerceException("Voucher đã được dùng cho một đơn hàng.", 409);
@@ -150,18 +196,28 @@ public partial class CommerceService(ApplicationDbContext db,
             Amount = ticketAmount + digitalAmount, Currency = p.Currency,
             Seats = p.Kind == "digital" ? p.Seats : quantity!.Value, ValidityHours = p.ValidityHours.Value,
             VisitDate = r.VisitDate, ResourceIdsJson = p.ResourceIdsJson,
-            BuyerName = r.BuyerName.Trim(), BuyerDetailsJson = JsonSerializer.Serialize(r.BuyerDetails) };
+            BuyerName = r.BuyerName.Trim(), BuyerDetailsJson = JsonSerializer.Serialize(r.BuyerDetails),
+            CheckoutRequestId = checkoutRequestId, CheckoutRequestHash = requestHash };
         db.PurchaseOrders.Add(o);
         if (voucher is not null)
         {
             voucher.OrderId = o.Id;
-            voucher.CheckoutRequestId = r.CheckoutRequestId;
+            voucher.CheckoutRequestId = checkoutRequestId;
         }
         if (quantity.HasValue)
             db.Set<AdmissionTicket>().Add(new AdmissionTicket { OrderId = o.Id, Quantity = quantity.Value,
                 Amount = ticketAmount, Code = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)) });
-        await db.SaveChangesAsync();
-        if (voucherTransaction is not null) await voucherTransaction.CommitAsync();
+        try
+        {
+            await db.SaveChangesAsync();
+            await checkoutTransaction.CommitAsync();
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: "23505", ConstraintName: "IX_purchase_orders_BuyerId_CheckoutRequestId" })
+        {
+            await checkoutTransaction.RollbackAsync();
+            if (await ReplayCheckout(buyer, checkoutRequestId, requestHash) is { } concurrentReplay) return concurrentReplay;
+            throw;
+        }
         return Map(o) with { VoucherDiscount = voucher?.DiscountAmount ?? 0 };
     }
 
