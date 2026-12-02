@@ -117,6 +117,7 @@ public record ScanQrRequest([Required, StringLength(200)] string QrCode, int? Vi
 public record EarnedBadge(int Id, string Name);
 public record ScanResult(long RecognitionId, int ArtifactId, int? VisitId, DateTime RecognizedAt)
 {
+    public bool IsTourStop { get; init; }
     public int PointsAwarded { get; init; }
     public IReadOnlyList<EarnedBadge> NewBadges { get; init; } = [];
 }

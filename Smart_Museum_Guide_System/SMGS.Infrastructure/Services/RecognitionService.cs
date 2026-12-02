@@ -107,7 +107,7 @@ public class RecognitionService(ApplicationDbContext db, IVisitProgressService p
         await daily.UnlockAsync(history);
         var points = isTourStop ? await rewards.AwardScanPointsAsync(user, artifact.Id) : 0;
         await db.SaveChangesAsync(); var badges = await rewards.EvaluateBadgesAsync(user); await db.SaveChangesAsync(); await tx.CommitAsync();
-        return new(history.Id, artifact.Id, history.VisitId, now) { PointsAwarded = points, NewBadges = badges.Select(b => new EarnedBadge(b.Id, b.Name)).ToList() };
+        return new(history.Id, artifact.Id, history.VisitId, now) { IsTourStop = isTourStop, PointsAwarded = points, NewBadges = badges.Select(b => new EarnedBadge(b.Id, b.Name)).ToList() };
     }
     public async Task<IReadOnlyList<RecognitionHistory>> GetHistoryAsync(Guid user, int page, int pageSize)
     {
