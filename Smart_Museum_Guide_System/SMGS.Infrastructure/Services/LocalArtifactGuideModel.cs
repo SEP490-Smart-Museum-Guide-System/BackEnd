@@ -36,11 +36,18 @@ public class LocalArtifactGuideModel(HttpClient http, IOptions<GuideModelOptions
                 throw new GuideException("Chưa thể kết nối model local. Vui lòng thử lại sau.", response.StatusCode == HttpStatusCode.BadGateway ? 502 : 503);
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
             var root = document.RootElement;
-            if (root.EnumerateObject().Count() != 2) throw new JsonException();
+            var properties = root.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
+            var legacyContract = properties.SetEquals(new[] { "answer", "supported" });
+            var evidenceContract = properties.SetEquals(new[] { "answer", "supported", "evidence" });
+            if (!legacyContract && !evidenceContract) throw new JsonException();
             var supported = root.GetProperty("supported").GetBoolean();
             var answer = root.GetProperty("answer").GetString();
+            var evidence = root.TryGetProperty("evidence", out var evidenceProperty)
+                ? evidenceProperty.GetString()
+                : null;
             if (answer is null || answer.Length > 4000 || (supported && string.IsNullOrWhiteSpace(answer))) throw new JsonException();
-            return new(answer, supported);
+            if (evidence is { Length: > 1200 }) throw new JsonException();
+            return new(answer, supported, evidence ?? "");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         { throw new GuideException("Trợ lý local phản hồi chậm. Vui lòng thử lại.", 504); }

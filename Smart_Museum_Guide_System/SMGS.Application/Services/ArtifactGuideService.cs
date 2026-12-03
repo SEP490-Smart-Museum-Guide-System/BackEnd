@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
 using SMGS.Application.DTOs.Common;
 using SMGS.Application.DTOs.Guide;
 using SMGS.Application.DTOs.Monitoring;
@@ -51,8 +53,10 @@ public class ArtifactGuideService(
                 effectiveHistory = await historyStore.GetRecentTurnsAsync(userId, artifactId, 4, cancellationToken);
             }
 
-            var answer = await model.AnswerAsync(new(artifactId, c.ArtifactName, c.Title, c.Description, c.NarrationText ?? ""),
-                trimmedQuestion, effectiveHistory, cancellationToken);
+            var context = new GuideContext(artifactId, c.ArtifactName, c.Title, c.Description, c.NarrationText ?? "");
+            var answer = await model.AnswerAsync(context, trimmedQuestion, effectiveHistory, cancellationToken);
+            if (answer.Supported && !IsGrounded(answer, context))
+                answer = new("", false);
             if (answer.Supported && (string.IsNullOrWhiteSpace(answer.Answer) || answer.Answer.Length > 4000))
             {
                 if (monitoring is not null)
@@ -113,4 +117,26 @@ public class ArtifactGuideService(
             return ResponseDto<GuideAnswer>.Fail(e.Message, e.StatusCode);
         }
     }
+
+    private static bool IsGrounded(GuideModelAnswer answer, GuideContext context)
+    {
+        if (string.IsNullOrWhiteSpace(answer.Answer)) return false;
+        // Legacy extractive adapters return the quoted source as the answer itself.
+        var evidence = string.IsNullOrWhiteSpace(answer.Evidence) ? answer.Answer : answer.Evidence;
+        var normalizedEvidence = Normalize(evidence);
+        var sourceFields = new[] { context.ArtifactName, context.Title, context.Description, context.NarrationText };
+        if (normalizedEvidence.Length == 0 || !sourceFields.Any(field => Normalize(field).Contains(normalizedEvidence, StringComparison.Ordinal)))
+            return false;
+
+        // A natural-language answer may paraphrase the evidence, but it may not introduce
+        // a year, century, measurement, or other numeric/Roman-numeral value absent from it.
+        var numericPattern = new Regex(@"(?<!\w)(?:\d+(?:[.,]\d+)*|[ivxlcdm]{1,8})(?!\w)", RegexOptions.IgnoreCase);
+        var evidenceNumbers = numericPattern.Matches(evidence).Select(match => Normalize(match.Value)).ToHashSet(StringComparer.Ordinal);
+        return numericPattern.Matches(answer.Answer)
+            .Select(match => Normalize(match.Value))
+            .All(evidenceNumbers.Contains);
+    }
+
+    private static string Normalize(string value) => string.Join(" ", value.Normalize(NormalizationForm.FormC)
+        .ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }

@@ -16,7 +16,7 @@ public record GuideTurn(
 public record GuideSource(int ContentVersionId, int VersionNo, string Title, string LanguageCode);
 public record GuideAnswer(int ArtifactId, string Answer, bool Supported, IReadOnlyList<GuideSource> Sources);
 public record GuideContext(int ArtifactId, string ArtifactName, string Title, string Description, string NarrationText);
-public record GuideModelAnswer(string Answer, bool Supported);
+public record GuideModelAnswer(string Answer, bool Supported, string Evidence = "");
 
 public record GuideChatMessageDto(
     long Id,
