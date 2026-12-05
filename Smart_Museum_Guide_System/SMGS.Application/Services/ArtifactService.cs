@@ -15,7 +15,7 @@ public class ArtifactService(
     IQrCodeService qrCodeService, ICommerceService? commerce = null) : IArtifactService
 {
     public async Task<ResponseDto<PaginatedResponseDto<ArtifactResponseDto>>> GetAllAsync(
-        int? museumId, int? galleryId, string? keyword, bool? isActive, int page, int pageSize, int? topicId = null, string languageCode = "vi")
+        int? museumId, int? galleryId, string? keyword, bool? isActive, int page, int pageSize, int? topicId = null, string languageCode = "vi", Guid? userId = null, bool bypassEntitlement = false)
     {
         if (page < 1) page = 1;
         if (pageSize < 1) pageSize = 10;
@@ -23,9 +23,13 @@ public class ArtifactService(
 
         var (items, totalCount) = await artifactRepo.GetPagedAsync(museumId, galleryId, topicId, keyword, isActive, page, pageSize);
 
+        var mappedItems = items.Select(item => MapToDto(item, languageCode)).ToList();
+        for (var i = 0; i < items.Count; i++)
+            await ApplyEntitlementAsync(items[i], mappedItems[i], userId, bypassEntitlement);
+
         var result = new PaginatedResponseDto<ArtifactResponseDto>
         {
-            Items = items.Select(item => MapToDto(item, languageCode)).ToList(),
+            Items = mappedItems,
             Page = page,
             PageSize = pageSize,
             TotalCount = totalCount
@@ -34,13 +38,26 @@ public class ArtifactService(
         return ResponseDto<PaginatedResponseDto<ArtifactResponseDto>>.Success(result);
     }
 
-    public async Task<ResponseDto<ArtifactResponseDto>> GetByIdAsync(int id, string languageCode = "vi")
+    public async Task<ResponseDto<ArtifactResponseDto>> GetByIdAsync(int id, string languageCode = "vi", Guid? userId = null, bool bypassEntitlement = false)
     {
         var artifact = await artifactRepo.GetByIdAsync(id);
         if (artifact is null)
             return ResponseDto<ArtifactResponseDto>.Fail("Không tìm thấy hiện vật.", 404);
 
-        return ResponseDto<ArtifactResponseDto>.Success(MapToDto(artifact, languageCode));
+        var mapped = MapToDto(artifact, languageCode);
+        await ApplyEntitlementAsync(artifact, mapped, userId, bypassEntitlement);
+        return ResponseDto<ArtifactResponseDto>.Success(mapped);
+    }
+
+    private async Task ApplyEntitlementAsync(Artifact artifact, ArtifactResponseDto dto, Guid? userId, bool bypassEntitlement)
+    {
+        if (bypassEntitlement) return;
+        var hasPackage = commerce != null
+            ? await commerce.CanReadArtifact(artifact.Id, userId)
+            : artifact.AccessLevel == "free";
+        if (hasPackage) return;
+        dto.Model3D = null;
+        dto.Media = dto.Media.Where(media => media.MediaType == "image").ToList();
     }
 
     public async Task<ResponseDto<ArtifactResponseDto>> CreateAsync(CreateArtifactRequestDto dto, Guid? createdBy = null)
@@ -144,8 +161,8 @@ public class ArtifactService(
         if (artifact is null)
             return ResponseDto<ArtifactScanResponseDto>.Fail("Không tìm thấy hiện vật với mã QR này.", 404);
 
-        var allowed = commerce != null ? await commerce.CanReadArtifact(artifact.Id, userId) : artifact.AccessLevel == "free";
-        var publishedVersions = allowed ? await contentRepo.GetAllPublishedByArtifactIdAsync(artifact.Id) : [];
+        var hasPackage = commerce != null ? await commerce.CanReadArtifact(artifact.Id, userId) : artifact.AccessLevel == "free";
+        var publishedVersions = await contentRepo.GetAllPublishedByArtifactIdAsync(artifact.Id);
 
         var scanDto = new ArtifactScanResponseDto
         {
@@ -162,15 +179,15 @@ public class ArtifactService(
             MapX = artifact.MapX,
             MapY = artifact.MapY,
             Topics = MapTopics(artifact),
-            Model3D = allowed && artifact.Model3D is not null ? Map3D(artifact.Model3D) : null,
-            Media = allowed ? MapMediaList(artifact) : [],
+            Model3D = hasPackage && artifact.Model3D is not null ? Map3D(artifact.Model3D) : null,
+            Media = MapMediaList(artifact).Where(m => m.MediaType == "image" || hasPackage).ToList(),
             Contents = publishedVersions.Select(v => new ArtifactScanContentDto
             {
                 LanguageCode = v.Content.LanguageCode,
                 Title = v.Title,
                 Description = v.Description,
                 NarrationText = v.NarrationText,
-                AudioUrl = v.AudioUrl
+                AudioUrl = hasPackage ? v.AudioUrl : null
             }).ToList()
         };
 

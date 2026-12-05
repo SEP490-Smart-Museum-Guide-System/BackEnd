@@ -69,10 +69,15 @@ public class ArtifactAssetService(
                 (v.AudioUrl.StartsWith("https://") || v.AudioUrl.StartsWith("http://")) && v.AudioUrl.EndsWith(prefix + m.Id + "/file")))));
     }
 
-    private async Task<bool> CanReadMediaAsync(ArtifactMedia media, Guid? userId) =>
-        await CanPreviewAsync(media.Artifact, userId) ||
-        (await CanReadArtifactAssetsAsync(media.Artifact, userId) && await VisibleMedia(
-            db.ArtifactMedias.Where(m => m.Id == media.Id), media.ArtifactId).AnyAsync());
+    private async Task<bool> CanReadMediaAsync(ArtifactMedia media, Guid? userId)
+    {
+        if (await CanPreviewAsync(media.Artifact, userId)) return true;
+        var published = await VisibleMedia(db.ArtifactMedias.Where(m => m.Id == media.Id), media.ArtifactId).AnyAsync();
+        if (!published) return false;
+        // Images are the QR preview for every artifact; other assets remain package benefits.
+        return string.Equals(media.MediaType, "image", StringComparison.OrdinalIgnoreCase)
+            || await CanReadArtifactAssetsAsync(media.Artifact, userId);
+    }
 
     public static ArtifactMediaResponseDto MapMedia(ArtifactMedia m) => new()
     {
@@ -115,11 +120,12 @@ public class ArtifactAssetService(
             return ResponseDto<List<ArtifactMediaResponseDto>>.Fail("Không tìm thấy hiện vật.", 404);
 
         var query = db.ArtifactMedias.AsNoTracking().Where(m => m.ArtifactId == artifactId);
-        if (!await CanPreviewAsync(artifact, userId))
+        var preview = await CanPreviewAsync(artifact, userId);
+        var hasPackage = await CanReadArtifactAssetsAsync(artifact, userId);
+        if (!preview)
         {
-            // Preserve public image/video metadata used by discovery. File access still
-            // enforces entitlement; unpublished audio metadata is always hidden.
             query = VisibleMedia(query, artifactId);
+            if (!hasPackage) query = query.Where(m => m.MediaType == "image");
         }
 
         if (!string.IsNullOrWhiteSpace(mediaType))
@@ -286,6 +292,9 @@ public class ArtifactAssetService(
         var model = await db.Artifact3DModels.AsNoTracking().FirstOrDefaultAsync(m => m.ArtifactId == artifactId);
         if (model is null)
             return ResponseDto<Artifact3DModelResponseDto>.Fail("Hiện vật chưa có mô hình 3D.", 404);
+
+        if (!await CanReadArtifactAssetsAsync(artifact, userId))
+            return ResponseDto<Artifact3DModelResponseDto>.Fail("Cần pass còn hiệu lực để xem mô hình 3D.", 403);
 
         return ResponseDto<Artifact3DModelResponseDto>.Success(Map3DModel(model));
     }
@@ -506,9 +515,7 @@ public class ArtifactAssetService(
         if (artifact is null)
             return ResponseDto<ArtifactViewerResponseDto>.Fail("Không tìm thấy hiện vật.", 404);
 
-        var allowed = await CanReadArtifactAssetsAsync(artifact, userId);
-        if (!allowed)
-            return ResponseDto<ArtifactViewerResponseDto>.Fail("Cần pass còn hiệu lực cho nội dung premium này.", 403);
+        var hasPackage = await CanReadArtifactAssetsAsync(artifact, userId);
 
         var contentsQuery = db.ArtifactContentVersions.AsNoTracking()
             .Include(v => v.Content)
@@ -551,10 +558,11 @@ public class ArtifactAssetService(
                     Name = at.Topic.Name,
                     Description = at.Topic.Description
                 }).ToList(),
-            Model3D = artifact.Model3D is not null ? Map3DModel(artifact.Model3D) : null,
+            Model3D = hasPackage && artifact.Model3D is not null ? Map3DModel(artifact.Model3D) : null,
             Media = mediaQuery
                 .OrderBy(m => m.SortOrder)
                 .ThenBy(m => m.Id)
+                .Where(m => m.MediaType == "image" || hasPackage)
                 .Select(MapMedia)
                 .ToList(),
             Contents = publishedVersions.Select(v => new ArtifactScanContentDto
@@ -563,7 +571,7 @@ public class ArtifactAssetService(
                 Title = v.Title,
                 Description = v.Description,
                 NarrationText = v.NarrationText,
-                AudioUrl = v.AudioUrl
+                AudioUrl = hasPackage ? v.AudioUrl : null
             }).ToList()
         };
 

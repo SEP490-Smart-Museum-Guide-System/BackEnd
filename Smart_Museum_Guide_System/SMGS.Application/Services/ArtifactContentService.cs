@@ -38,23 +38,28 @@ public class ArtifactContentService(
         if (string.IsNullOrWhiteSpace(languageCode)) return ResponseDto<ArtifactContentResponseDto>.Fail("Mã ngôn ngữ không hợp lệ.");
         var artifact = await artifacts.GetByIdAsync(artifactId);
         if (artifact == null || !artifact.IsActive || artifact.Museum?.IsActive == false) return Missing();
-        var allowed = commerce != null ? await commerce.CanReadArtifact(artifactId, userId) : artifact.AccessLevel == "free";
-        if (!allowed) return ResponseDto<ArtifactContentResponseDto>.Fail("Cần pass còn hiệu lực cho nội dung premium này.", 403);
+        var hasPackage = commerce != null ? await commerce.CanReadArtifact(artifactId, userId) : artifact.AccessLevel == "free";
         var version = await repository.GetPublishedAsync(artifactId, languageCode.Trim().ToLowerInvariant());
         if (version is null && languageCode.StartsWith("en", StringComparison.OrdinalIgnoreCase))
             version = await repository.GetPublishedAsync(artifactId, "vi");
-        return version is null ? Missing() : ResponseDto<ArtifactContentResponseDto>.Success(Map(version));
+        if (version is null) return Missing();
+        var content = Map(version);
+        if (!hasPackage) content.AudioUrl = null;
+        return ResponseDto<ArtifactContentResponseDto>.Success(content);
     }
     public async Task<ResponseDto<List<ArtifactContentResponseDto>>> GetAllPublishedByArtifactAsync(int artifactId, Guid? userId = null)
     {
         var artifact = await artifacts.GetByIdAsync(artifactId);
         if (artifact == null || !artifact.IsActive || artifact.Museum?.IsActive == false)
             return ResponseDto<List<ArtifactContentResponseDto>>.Fail("Không tìm thấy hiện vật.", 404);
-        var allowed = commerce != null ? await commerce.CanReadArtifact(artifactId, userId) : artifact.AccessLevel == "free";
-        if (!allowed)
-            return ResponseDto<List<ArtifactContentResponseDto>>.Fail("Cần pass còn hiệu lực cho nội dung premium này.", 403);
+        var hasPackage = commerce != null ? await commerce.CanReadArtifact(artifactId, userId) : artifact.AccessLevel == "free";
         var versions = await repository.GetAllPublishedByArtifactIdAsync(artifactId);
-        return ResponseDto<List<ArtifactContentResponseDto>>.Success(versions.Select(Map).ToList());
+        return ResponseDto<List<ArtifactContentResponseDto>>.Success(versions.Select(v =>
+        {
+            var content = Map(v);
+            if (!hasPackage) content.AudioUrl = null;
+            return content;
+        }).ToList());
     }
     public async Task<ResponseDto<List<ArtifactContentResponseDto>>> GetVersionHistoryAsync(int artifactId, string? languageCode = null)
     {

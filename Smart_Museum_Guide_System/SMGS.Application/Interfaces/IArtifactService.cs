@@ -7,9 +7,9 @@ namespace SMGS.Application.Interfaces;
 public interface IArtifactService
 {
     Task<ResponseDto<PaginatedResponseDto<ArtifactResponseDto>>> GetAllAsync(
-        int? museumId, int? galleryId, string? keyword, bool? isActive, int page, int pageSize, int? topicId = null, string languageCode = "vi");
+        int? museumId, int? galleryId, string? keyword, bool? isActive, int page, int pageSize, int? topicId = null, string languageCode = "vi", Guid? userId = null, bool bypassEntitlement = false);
 
-    Task<ResponseDto<ArtifactResponseDto>> GetByIdAsync(int id, string languageCode = "vi");
+    Task<ResponseDto<ArtifactResponseDto>> GetByIdAsync(int id, string languageCode = "vi", Guid? userId = null, bool bypassEntitlement = false);
     Task<ResponseDto<ArtifactResponseDto>> CreateAsync(CreateArtifactRequestDto dto, Guid? createdBy = null);
     Task<ResponseDto<ArtifactResponseDto>> UpdateAsync(int id, UpdateArtifactRequestDto dto);
     Task<ResponseDto<object>> DeleteAsync(int id);

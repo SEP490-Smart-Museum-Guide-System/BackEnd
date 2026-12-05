@@ -55,7 +55,10 @@ public class ArtifactsController(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10)
     {
-        var response = await artifactService.GetAllAsync(museumId, galleryId, keyword, isActive, page, pageSize, topicId, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+        Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+        var bypassEntitlement = User.IsInRole(RoleNames.Admin) || User.IsInRole(RoleNames.Staff)
+            || User.IsInRole(RoleNames.MuseumStaff) || User.IsInRole(RoleNames.Curator);
+        var response = await artifactService.GetAllAsync(museumId, galleryId, keyword, isActive, page, pageSize, topicId, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, userId, bypassEntitlement);
         return StatusCode(response.StatusCode, response);
     }
 
@@ -68,7 +71,10 @@ public class ArtifactsController(
     [ProducesResponseType(typeof(ResponseDto<ArtifactResponseDto>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetById(int id)
     {
-        var response = await artifactService.GetByIdAsync(id, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+        Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userIdValue) ? userIdValue : null;
+        var bypassEntitlement = User.IsInRole(RoleNames.Admin) || User.IsInRole(RoleNames.Staff)
+            || User.IsInRole(RoleNames.MuseumStaff) || User.IsInRole(RoleNames.Curator);
+        var response = await artifactService.GetByIdAsync(id, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, userId, bypassEntitlement);
         return StatusCode(response.StatusCode, response);
     }
 
