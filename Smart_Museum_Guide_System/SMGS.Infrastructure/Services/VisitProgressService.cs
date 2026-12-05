@@ -35,6 +35,14 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
         }
 
         var now = clock.GetUtcNow().UtcDateTime;
+        var isGuidedTour = request.TourId is not null
+            || request.SavedRouteId is not null
+            || request.PersonalizedTourId is not null;
+        if (isGuidedTour && !await CommerceService.HasActiveDigitalPassAsync(db, request.MuseumId, user, now))
+        {
+            throw new ExperienceException(CommerceService.TourPassRequiredMessage, 403);
+        }
+
         int? resolvedTourId = request.TourId;
         int? pinnedVersionId = null;
         int? pinnedVersionNo = null;
