@@ -93,9 +93,6 @@ var approved = await service.ReviewAsync(1, new() { Note = " Checked " }, review
 Check(approved.Data is { Status: ContentStatuses.Published, IsCurrent: true, ReviewNote: "Checked" } && approved.Data.ReviewedBy == reviewer, "Approval records reviewer and publication.");
 Check(notifSpy.UserNotifs.Any(x => x.RecipientId == user && x.Type == NotificationTypes.ContentApproved), "Approval must notify content creator.");
 Check((await service.GetPublishedAsync(1, "vi")).StatusCode == 200, "Free content remains available.");
-artifacts.Item.AccessLevel = "premium";
-Check((await service.GetPublishedAsync(1, "vi")).StatusCode == 403, "Premium content must fail closed without an entitlement provider.");
-artifacts.Item.AccessLevel = "free";
 Check((await service.ReviewAsync(1, new(), reviewer, true)).StatusCode == 409, "Already reviewed versions cannot be approved again.");
 await service.SubmitAsync(1, dto, user);
 var rejected = await service.ReviewAsync(2, new() { Note = " Incorrect date " }, reviewer, false);
@@ -123,7 +120,14 @@ Check(manualSubmitted.StatusCode == 201 && manualSubmitted.Data is
     Status: ContentStatuses.PendingReview
 }, "Manual narration must store NarrationText, AudioUrl and IsAiGenerated=false.");
 var manualApproved = await service.ReviewAsync(3, new() { Note = "Approved manual narration" }, user, true);
-Check(manualApproved.Data is { Status: ContentStatuses.Published, IsCurrent: true, NarrationText: "Welcome to the Bronze Drum exhibit." }, "Manual narration reuses Curator review workflow.");
+Check(manualApproved.Data is { Status: ContentStatuses.Published, IsCurrent: true, NarrationText: "Welcome to the Bronze Drum exhibit." }
+    && manualApproved.Data.AudioUrl == manualDto.AudioUrl.Trim(), "Manual narration approval preserves the text and audio URL.");
+artifacts.Item.AccessLevel = "premium";
+var premiumPreview = await service.GetPublishedAsync(1, "en");
+Check(premiumPreview.StatusCode == 200 && premiumPreview.Data is
+    { Description: "Dong Son era", NarrationText: "Welcome to the Bronze Drum exhibit.", AudioUrl: null },
+    "Premium published text is visible with no audio URL when no entitlement provider is configured.");
+artifacts.Item.AccessLevel = "free";
 var history = await service.GetVersionHistoryAsync(1, "en");
 Check(history.StatusCode == 200 && history.Data?.Count == 1, "Version history filters by language.");
 
