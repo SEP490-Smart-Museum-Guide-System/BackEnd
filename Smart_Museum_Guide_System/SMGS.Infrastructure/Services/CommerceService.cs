@@ -592,6 +592,45 @@ public partial class CommerceService(ApplicationDbContext db,
         return new(ids.Contains(resourceId), "premium");
     }
 
+    public const string TourPassRequiredMessage =
+        "Bạn cần mua Gói dịch vụ số còn hiệu lực tại bảo tàng này để sử dụng tính năng Hành trình tham quan.";
+
+    public static async Task<bool> RequiresDigitalPassAsync(
+        ApplicationDbContext db,
+        int museumId,
+        CancellationToken ct = default) =>
+        await db.CommerceProducts.AsNoTracking()
+            .AnyAsync(p => p.MuseumId == museumId && p.Kind == "digital" && p.IsActive, ct);
+
+    public static async Task<bool> HasActiveDigitalPassAsync(
+        ApplicationDbContext db,
+        int museumId,
+        Guid? user,
+        DateTime? utcNow = null,
+        CancellationToken ct = default)
+    {
+        if (!await RequiresDigitalPassAsync(db, museumId, ct))
+            return true;
+        if (user is null || user == Guid.Empty)
+            return false;
+
+        var now = utcNow ?? DateTime.UtcNow;
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(now, VisitTimeZone));
+        return await (
+            from p in db.MuseumPasses.AsNoTracking()
+            join o in db.PurchaseOrders.AsNoTracking() on p.OrderId equals o.Id
+            where p.UserId == user.Value
+                && p.RevokedAt != null && p.RevokedAt > now
+                && o.MuseumId == museumId
+                && o.Status == "paid"
+                && o.CancelledAt == null
+                && o.DigitalCancelledAt == null
+                && o.VisitDate <= today
+                && o.ExpiresAt != null && o.ExpiresAt > now
+            select p.Id
+        ).AnyAsync(ct);
+    }
+
     public static async Task<int[]> GrantedResourceIds(ApplicationDbContext db, int museumId, Guid? user)
     {
         if (user == null) return [];

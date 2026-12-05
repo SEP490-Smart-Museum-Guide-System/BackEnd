@@ -524,7 +524,105 @@ try
         completedA.TourVersionNo == 1,
         "TC-021/TC-023: Visitor A completes tour against pinned v1 stops");
 
-    Console.WriteLine("WF-02 database & E2E checks passed (all TC-014..TC-026 verified against PostgreSQL).");
+    // -------------------------------------------------------------------------
+    // TC-027: Khi bảo tàng mở bán Gói dịch vụ số (CommerceProduct Kind=digital),
+    // khách chưa có MuseumPass còn hiệu lực bị chặn 403 khi đi tour / lưu lộ trình;
+    // sau khi mua gói số còn hiệu lực cho ngày hôm nay thì bắt đầu tour thành công.
+    // -------------------------------------------------------------------------
+    var digitalProductId = await Run(async db =>
+    {
+        var resource = new CommerceResource
+        {
+            MuseumId = museum.Id,
+            Name = "Gói thuyết minh & hành trình",
+            Kind = "digital",
+            AccessLevel = "premium"
+        };
+        db.CommerceResources.Add(resource);
+        await db.SaveChangesAsync();
+
+        var product = new CommerceProduct
+        {
+            MuseumId = museum.Id,
+            Name = "Gói dịch vụ số tiêu chuẩn",
+            Kind = "digital",
+            Price = 50000m,
+            Currency = "VND",
+            Seats = 1,
+            ValidityHours = 24,
+            ResourceIdsJson = $"[{resource.Id}]",
+            IsActive = true
+        };
+        db.CommerceProducts.Add(product);
+        await db.SaveChangesAsync();
+        return product.Id;
+    });
+
+    await Reject(
+        async () => await Run(db => Progress(db).StartVisitAsync(
+            visitorA,
+            new StartVisitRequestDto { MuseumId = museum.Id, TourId = createdTour.Id })),
+        403,
+        "TC-027: Guided tour requires active digital MuseumPass when museum sells digital packages");
+
+    await Reject(
+        async () => await Run(db => Tours(db).SaveRouteAsync(
+            visitorA,
+            new SaveRouteRequest(v4.Id, [topicCeramics.Id], AvailableMinutes: 60))),
+        403,
+        "TC-027: Saving tour route requires active digital MuseumPass when museum sells digital packages");
+
+    var freeVisitWithoutPass = await Run(db => Progress(db).StartVisitAsync(
+        visitorA,
+        new StartVisitRequestDto { MuseumId = museum.Id }));
+    Check(freeVisitWithoutPass.TourId is null, "TC-027: Free museum exploration remains allowed without tour pass");
+    await Run(db => Progress(db).AbandonTourAsync(visitorA, freeVisitWithoutPass.Id));
+
+    await Run(async db =>
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById(
+            OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Ho_Chi_Minh");
+        var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(clock.Now.UtcDateTime, tz));
+        var order = new PurchaseOrder
+        {
+            Id = Guid.NewGuid(),
+            MuseumId = museum.Id,
+            ProductId = digitalProductId,
+            BuyerId = visitorA,
+            ProductName = "Gói dịch vụ số tiêu chuẩn",
+            ProductKind = "digital",
+            Amount = 50000m,
+            Currency = "VND",
+            Seats = 1,
+            ValidityHours = 24,
+            VisitDate = localToday,
+            ResourceIdsJson = "[]",
+            BuyerName = "Khách A",
+            BuyerDetailsJson = "{}",
+            Status = "paid",
+            CreatedAt = clock.Now.UtcDateTime,
+            PaidAt = clock.Now.UtcDateTime,
+            ExpiresAt = clock.Now.UtcDateTime.AddHours(24)
+        };
+        db.PurchaseOrders.Add(order);
+        db.MuseumPasses.Add(new MuseumPass
+        {
+            Id = Guid.NewGuid(),
+            OrderId = order.Id,
+            UserId = visitorA,
+            ClaimedAt = clock.Now.UtcDateTime.AddHours(-1),
+            RevokedAt = clock.Now.UtcDateTime.AddHours(23)
+        });
+        await db.SaveChangesAsync();
+        return true;
+    });
+
+    var entitledVisit = await Run(db => Progress(db).StartVisitAsync(
+        visitorA,
+        new StartVisitRequestDto { MuseumId = museum.Id, TourId = createdTour.Id }));
+    Check(entitledVisit.TourVersionId == v4.Id, "TC-027: Visitor with active digital MuseumPass can start guided tour");
+
+    Console.WriteLine("WF-02 database & E2E checks passed (all TC-014..TC-027 verified against PostgreSQL).");
 }
 finally
 {

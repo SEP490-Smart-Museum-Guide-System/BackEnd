@@ -59,6 +59,8 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
             throw new ExperienceException("Chọn thời gian từ 5 đến 240 phút và 1–8 sở thích hợp lệ.");
         var museum = await db.Museums.AsNoTracking().SingleOrDefaultAsync(m => m.Id == request.MuseumId && m.IsActive, ct)
             ?? throw new ExperienceException("Không tìm thấy bảo tàng.", 404);
+        if (!await CommerceService.HasActiveDigitalPassAsync(db, museum.Id, user, clock.GetUtcNow().UtcDateTime, ct))
+            throw new ExperienceException(CommerceService.TourPassRequiredMessage, 403);
         var interests = request.Interests.Select(i => i.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var candidates = await Candidates(museum.Id, user, ct);
         TourModelResult result;
@@ -129,6 +131,8 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
         if (existing is not null) return Deserialize(existing);
         if (!cache.TryGetValue<Preview>(CacheKey(user), out var pending) || pending is null || pending.Owner != user || pending.Result.Id != recommendationId)
             throw new ExperienceException("Gợi ý đã hết hạn hoặc đã có gợi ý mới. Hãy tạo lại hành trình.", 409);
+        if (!await CommerceService.HasActiveDigitalPassAsync(db, pending.Result.MuseumId, user, clock.GetUtcNow().UtcDateTime, ct))
+            throw new ExperienceException(CommerceService.TourPassRequiredMessage, 403);
         if (pending.Result.Stops.Count == 0) throw new ExperienceException("Chưa có điểm dừng để lưu.", 409);
         await CheckAvailable(pending.Result, user, true, ct);
         var saved = pending.Result with { IsSaved = true };

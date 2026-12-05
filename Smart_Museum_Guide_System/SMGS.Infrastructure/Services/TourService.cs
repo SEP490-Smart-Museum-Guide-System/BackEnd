@@ -1212,6 +1212,11 @@ public class TourService(
             throw new ExperienceException("Không tìm thấy bảo tàng.", 404);
         }
 
+        if (!await CommerceService.HasActiveDigitalPassAsync(db, tour.MuseumId, visitor, now))
+        {
+            throw new ExperienceException(CommerceService.TourPassRequiredMessage, 403);
+        }
+
         var distinctTopics = (request.TopicIds ?? [])
             .Where(id => id > 0)
             .Distinct()
