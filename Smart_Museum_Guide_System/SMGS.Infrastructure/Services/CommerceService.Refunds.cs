@@ -65,28 +65,69 @@ public partial class CommerceService
         }
 
         var normalizedScope = (scope ?? "refunded").Trim().ToLowerInvariant();
-        query = normalizedScope switch
-        {
-            "eligible" => query.Where(o => o.Status == "paid" && o.RefundedAmount < o.Amount && o.CancelledAt == null),
-            "all" => query.Where(o => o.Status == "cancelled" || o.RefundedAmount > 0 || o.DigitalCancelledAt != null || o.Status == "paid"),
-            _ => query.Where(o => o.Status == "cancelled" || o.RefundedAmount > 0 || o.DigitalCancelledAt != null)
-        };
+        var activeRefundComplaints = (await db.Complaints.AsNoTracking()
+            .Where(c => c.Status == ComplaintStatus.New || c.Status == ComplaintStatus.InProgress)
+            .OrderByDescending(c => c.CreatedAt)
+            .ToListAsync())
+            .Where(c => ComplaintTags.IsRefundRequest(c.Body) && ComplaintTags.ExtractOrderRef(c.Body) is not null)
+            .ToList();
 
-        if (from.HasValue)
-            query = query.Where(o => (o.CancelledAt ?? o.CreatedAt) >= from.Value);
-        if (to.HasValue)
-            query = query.Where(o => (o.CancelledAt ?? o.CreatedAt) < to.Value);
-
+        List<PurchaseOrder> rows;
+        int totalCount;
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
-        var totalCount = await query.CountAsync();
 
-        var rows = await query
-            .OrderByDescending(o => o.CancelledAt ?? o.PaidAt ?? o.CreatedAt)
-            .ThenBy(o => o.Id)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .ToListAsync();
+        if (normalizedScope == "requested")
+        {
+            var requestedQuery = query.Where(o => o.Status == "paid" && o.RefundedAmount < o.Amount && o.CancelledAt == null);
+            if (from.HasValue)
+                requestedQuery = requestedQuery.Where(o => o.CreatedAt >= from.Value);
+            if (to.HasValue)
+                requestedQuery = requestedQuery.Where(o => o.CreatedAt < to.Value);
+
+            var candidateOrders = await requestedQuery.ToListAsync();
+            var matched = candidateOrders
+                .Select(o => new
+                {
+                    Order = o,
+                    Complaint = activeRefundComplaints.FirstOrDefault(c =>
+                        c.VisitorId == o.BuyerId && ComplaintTags.MatchesOrder(c.Body, o.Id))
+                })
+                .Where(x => x.Complaint is not null)
+                .OrderByDescending(x => x.Complaint!.CreatedAt)
+                .ThenBy(x => x.Order.Id)
+                .ToList();
+
+            totalCount = matched.Count;
+            rows = matched
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(x => x.Order)
+                .ToList();
+        }
+        else
+        {
+            query = normalizedScope switch
+            {
+                "eligible" => query.Where(o => o.Status == "paid" && o.RefundedAmount < o.Amount && o.CancelledAt == null),
+                "all" => query.Where(o => o.Status == "cancelled" || o.RefundedAmount > 0 || o.DigitalCancelledAt != null || o.Status == "paid"),
+                _ => query.Where(o => o.Status == "cancelled" || o.RefundedAmount > 0 || o.DigitalCancelledAt != null)
+            };
+
+            if (from.HasValue)
+                query = query.Where(o => (o.CancelledAt ?? o.CreatedAt) >= from.Value);
+            if (to.HasValue)
+                query = query.Where(o => (o.CancelledAt ?? o.CreatedAt) < to.Value);
+
+            totalCount = await query.CountAsync();
+
+            rows = await query
+                .OrderByDescending(o => o.CancelledAt ?? o.PaidAt ?? o.CreatedAt)
+                .ThenBy(o => o.Id)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToListAsync();
+        }
 
         var museumIds = rows.Select(o => o.MuseumId).Distinct().ToArray();
         var museumNames = museumIds.Length == 0
@@ -105,22 +146,30 @@ public partial class CommerceService
                 .GroupBy(w => w.OrderId!.Value)
                 .ToDictionary(g => g.Key, g => g.First().Description);
 
-        var items = rows.Select(o => new RefundListItemDto(
-            o.Id,
-            o.MuseumId,
-            museumNames.GetValueOrDefault(o.MuseumId, $"Bảo tàng #{o.MuseumId}"),
-            o.ProductName,
-            o.ProductKind,
-            o.BuyerName,
-            o.VisitDate,
-            o.Amount,
-            o.RefundedAmount,
-            o.Currency,
-            o.Status,
-            o.CreatedAt,
-            o.PaidAt,
-            o.CancelledAt,
-            refundNotes.GetValueOrDefault(o.Id))).ToList();
+        var items = rows.Select(o =>
+        {
+            var linkedComplaint = activeRefundComplaints.FirstOrDefault(c =>
+                c.VisitorId == o.BuyerId && ComplaintTags.MatchesOrder(c.Body, o.Id));
+            return new RefundListItemDto(
+                o.Id,
+                o.MuseumId,
+                museumNames.GetValueOrDefault(o.MuseumId, $"Bảo tàng #{o.MuseumId}"),
+                o.ProductName,
+                o.ProductKind,
+                o.BuyerName,
+                o.VisitDate,
+                o.Amount,
+                o.RefundedAmount,
+                o.Currency,
+                o.Status,
+                o.CreatedAt,
+                o.PaidAt,
+                o.CancelledAt,
+                refundNotes.GetValueOrDefault(o.Id),
+                linkedComplaint?.Id,
+                linkedComplaint?.CreatedAt,
+                linkedComplaint is null ? null : ComplaintTags.StripMetadataLines(linkedComplaint.Body));
+        }).ToList();
 
         return new PaginatedResponseDto<RefundListItemDto>
         {
@@ -152,6 +201,15 @@ public partial class CommerceService
             throw new CommerceException("Đơn hàng này đã được hoàn toàn bộ tiền trước đó.", 409);
 
         var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        Complaint? complaint = null;
+        if (request.ComplaintId.HasValue)
+        {
+            complaint = await db.Complaints.SingleOrDefaultAsync(c => c.Id == request.ComplaintId.Value)
+                ?? throw new CommerceException("Không tìm thấy khiếu nại liên kết với yêu cầu hoàn tiền.", 404);
+            if (complaint.Status == ComplaintStatus.Closed)
+                throw new CommerceException("Khiếu nại liên kết đã được đóng, không thể xử lý hoàn tiền bổ sung.", 409);
+        }
+
         decimal refundAmount = 0m;
 
         if (request.Approved)
@@ -163,7 +221,8 @@ public partial class CommerceService
             }
             else
             {
-                var daysBefore = order.VisitDate.DayNumber - LocalToday().DayNumber;
+                var referenceDate = ComplaintTags.ToVietnamDate(complaint?.CreatedAt ?? now);
+                var daysBefore = order.VisitDate.DayNumber - referenceDate.DayNumber;
                 rate = daysBefore >= 3 ? 1m : daysBefore == 2 ? 0.5m : 0m;
             }
 
@@ -186,20 +245,25 @@ public partial class CommerceService
             });
 
             order.RefundedAmount += refundAmount;
-            if (order.RefundedAmount >= order.Amount)
+            var cancelWholeOrder = !request.OverridePercentage.HasValue || order.RefundedAmount >= order.Amount;
+            if (cancelWholeOrder)
             {
                 order.Status = "cancelled";
-                order.CancelledAt = now;
+                order.CancelledAt ??= now;
+
+                var admissionTicket = await db.Set<AdmissionTicket>().SingleOrDefaultAsync(t => t.OrderId == order.Id);
+                if (admissionTicket is not null && admissionTicket.CancelledAt is null)
+                {
+                    admissionTicket.CancelledAt = now;
+                    admissionTicket.RefundedAmount = Math.Max(
+                        admissionTicket.RefundedAmount,
+                        Math.Min(admissionTicket.Amount, refundAmount));
+                }
             }
         }
 
-        if (request.ComplaintId.HasValue)
+        if (complaint is not null)
         {
-            var complaint = await db.Complaints.SingleOrDefaultAsync(c => c.Id == request.ComplaintId.Value)
-                ?? throw new CommerceException("Không tìm thấy khiếu nại liên kết với yêu cầu hoàn tiền.", 404);
-            if (complaint.Status == ComplaintStatus.Closed)
-                throw new CommerceException("Khiếu nại liên kết đã được đóng, không thể xử lý hoàn tiền bổ sung.", 409);
-
             var prevStatus = complaint.Status;
             complaint.AssignedTo ??= staffId;
             complaint.Status = ComplaintStatus.Resolved;

@@ -52,4 +52,11 @@ public interface IComplaintRepository
 
     Task<IReadOnlyDictionary<Guid, string>> GetUserNamesAsync(IEnumerable<Guid> userIds) =>
         Task.FromResult<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>());
+
+    /// <summary>
+    /// Kiểm tra hợp lệ khi khách gửi yêu cầu hoàn tiền đơn hàng (đã thanh toán, chưa hủy/hoàn, chưa sử dụng, còn >= 2 ngày, không trùng đơn đang mở).
+    /// Trả về null nếu hợp lệ hoặc không phải yêu cầu hoàn tiền.
+    /// </summary>
+    Task<string?> ValidateRefundRequestAsync(Guid visitorId, string body) =>
+        Task.FromResult<string?>(null);
 }

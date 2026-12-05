@@ -20,6 +20,11 @@ public class ComplaintService(
         if (subject.Length == 0 || body.Length == 0)
             return ResponseDto<ComplaintResponseDto>.Fail("Tiêu đề và nội dung không được để trống.", 400);
 
+        var refundValidationError = await complaintRepo.ValidateRefundRequestAsync(visitorId, body);
+        if (!string.IsNullOrWhiteSpace(refundValidationError))
+            return ResponseDto<ComplaintResponseDto>.Fail(refundValidationError, 400);
+
+        var category = ComplaintTags.DetectCategory(body);
         var created = await complaintRepo.CreateAsync(new Complaint
         {
             VisitorId = visitorId,
@@ -35,7 +40,7 @@ public class ComplaintService(
             FromStatus = null,
             ToStatus = ComplaintStatus.New,
             ChangedBy = visitorId,
-            Note = "Khách gửi yêu cầu hỗ trợ mới.",
+            Note = category == "refund" ? "Khách gửi yêu cầu hoàn tiền đơn hàng." : "Khách gửi yêu cầu hỗ trợ mới.",
             ChangedAt = created.CreatedAt
         };
         await complaintRepo.AddStatusHistoryAsync(initialHistory);
@@ -44,14 +49,30 @@ public class ComplaintService(
 
         if (notifications is not null)
         {
+            var (notifTitle, notifBody, actionUrl) = category switch
+            {
+                "refund" => (
+                    $"Yêu cầu hoàn tiền mới: {created.Subject}",
+                    $"Khách tham quan vừa gửi yêu cầu hoàn tiền cho đơn hàng: \"{created.Subject}\".",
+                    "/refunds"),
+                "technical" => (
+                    $"Báo lỗi kỹ thuật / AI mới: {created.Subject}",
+                    $"Khách tham quan vừa báo cáo sự cố kỹ thuật hoặc AI: \"{created.Subject}\".",
+                    "/operations"),
+                _ => (
+                    $"Yêu cầu hỗ trợ mới: {created.Subject}",
+                    $"Khách tham quan vừa gửi một khiếu nại / yêu cầu hỗ trợ mới cần xử lý: \"{created.Subject}\".",
+                    $"/complaints/{created.Id}")
+            };
+
             await notifications.NotifySystemStaffAsync(
                 visitorId,
                 NotificationTypes.ComplaintCreated,
-                $"Yêu cầu hỗ trợ mới: {created.Subject}",
-                $"Khách tham quan vừa gửi một khiếu nại / yêu cầu hỗ trợ mới cần xử lý: \"{created.Subject}\".",
+                notifTitle,
+                notifBody,
                 NotificationReferenceTypes.Complaint,
                 created.Id.ToString(),
-                $"/complaints/{created.Id}");
+                actionUrl);
         }
 
         return ResponseDto<ComplaintResponseDto>.Success(await MapWithUserAsync(created), "Đã gửi yêu cầu hỗ trợ.", 201);
