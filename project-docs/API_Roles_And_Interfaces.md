@@ -48,7 +48,7 @@ FE web hiện chỉ nhận tài khoản nghiệp vụ; FE Flutter chỉ nhận `
 | 11 | `POST /api/artifacts` | Tạo hiện vật | `Admin`, `Museum Staff` (*) | Web | Đang công khai; kiểm tra hai role bị comment | Web: chưa kết nối |
 | 12 | `PUT /api/artifacts/{id}` | Cập nhật hiện vật | `Admin`, `Museum Staff` (*) | Web | Đang công khai; kiểm tra hai role bị comment | Web: chưa kết nối |
 | 13 | `DELETE /api/artifacts/{id}` | Vô hiệu hóa hiện vật, xóa mềm | `Admin`, `Museum Staff` (*) | Web | Đang công khai; kiểm tra hai role bị comment | Web : chưa kết nối |
-| 14 | `GET /api/artifacts/scan/{qrCode}` | Tra cứu bằng mã QR, lấy hiện vật và nội dung đã xuất bản | Tất cả role; `Visitor` dùng trong luồng quét QR | Web + Mobile | Công khai; hiện vật miễn phí mở toàn bộ. Hiện vật tính phí cho xem ảnh và mô tả văn bản; audio và 3D cần gói dịch vụ | Mobile: chưa kết nối |
+| 14 | `GET /api/artifacts/scan/{qrCode}` | Tra cứu bằng mã QR, lấy hiện vật và nội dung đã xuất bản | Tất cả role; `Visitor` dùng trong luồng quét QR | Web + Mobile | Công khai; hiện vật không thuộc gói mở toàn bộ. Hiện vật thuộc gói trả phí chưa có quyền chỉ xem ảnh và văn bản; audio/3D cần quyền gói | Mobile: chưa kết nối |
 | 15 | `GET /api/artifacts/{id}/qr-image` | Tải ảnh QR định dạng PNG | Tất cả role; nghiệp vụ in/dán QR phù hợp với `Admin`, `Museum Staff` | Web + Mobile; chức năng in/dán QR trên Web | Công khai; BE chưa giới hạn tải ảnh theo role | Web: chưa kết nối |
 | 16 | `POST /api/artifacts/{id}/regenerate-qr` | Tạo lại mã QR cho hiện vật | `Admin`, `Museum Staff` (*) | Web | Đang công khai; kiểm tra hai role bị comment | Web: chưa kết nối |
 
@@ -59,7 +59,7 @@ Không tự suy ra rằng các API đọc công khai chỉ dành cho `Visitor`, 
 | # | Method và endpoint | Thao tác được phép | Role sử dụng/quản lý | Giao diện | Quyền BE hiện tại | Trạng thái kết nối FE |
 |---|---|---|---|---|---|---|
 | 17 | `POST /api/artifacts/{artifactId}/contents` | Gửi nội dung/kết quả AI thành phiên bản mới chờ duyệt | `Admin`, `Museum Staff` | Web | Bắt buộc token có ít nhất một trong hai role | Web: chưa kết nối |
-| 18 | `GET /api/artifacts/{artifactId}/contents/published` | Đọc phiên bản đã xuất bản theo `languageCode`, mặc định `vi` | `Admin`, `Staff`, `Museum Staff`, `Curator`, `Visitor` | Web + Mobile | Bắt buộc đăng nhập; nội dung văn bản không cần gói, audio chỉ trả khi có quyền gói | Web: chưa kết nối |
+| 18 | `GET /api/artifacts/{artifactId}/contents/published` | Đọc phiên bản đã xuất bản theo `languageCode`, mặc định `vi` | `Admin`, `Staff`, `Museum Staff`, `Curator`, `Visitor` | Web + Mobile | Bắt buộc đăng nhập; nội dung văn bản miễn phí, audio chỉ trả khi hiện vật free hoặc người dùng có quyền gói | Web: chưa kết nối |
 
 ## 6. Kiểm duyệt nội dung — ArtifactContentsController
 

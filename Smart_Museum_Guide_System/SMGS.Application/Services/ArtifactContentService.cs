@@ -38,13 +38,14 @@ public class ArtifactContentService(
         if (string.IsNullOrWhiteSpace(languageCode)) return ResponseDto<ArtifactContentResponseDto>.Fail("Mã ngôn ngữ không hợp lệ.");
         var artifact = await artifacts.GetByIdAsync(artifactId);
         if (artifact == null || !artifact.IsActive || artifact.Museum?.IsActive == false) return Missing();
-        var hasPackage = commerce != null ? await commerce.CanReadArtifact(artifactId, userId) : artifact.AccessLevel == "free";
+        var hasPremiumFeatures = commerce is not null
+            && await commerce.CanUsePremiumArtifactFeatures(artifactId, userId);
         var version = await repository.GetPublishedAsync(artifactId, languageCode.Trim().ToLowerInvariant());
         if (version is null && languageCode.StartsWith("en", StringComparison.OrdinalIgnoreCase))
             version = await repository.GetPublishedAsync(artifactId, "vi");
         if (version is null) return Missing();
         var content = Map(version);
-        if (!hasPackage) content.AudioUrl = null;
+        if (!hasPremiumFeatures) content.AudioUrl = null;
         return ResponseDto<ArtifactContentResponseDto>.Success(content);
     }
     public async Task<ResponseDto<List<ArtifactContentResponseDto>>> GetAllPublishedByArtifactAsync(int artifactId, Guid? userId = null)
@@ -52,12 +53,13 @@ public class ArtifactContentService(
         var artifact = await artifacts.GetByIdAsync(artifactId);
         if (artifact == null || !artifact.IsActive || artifact.Museum?.IsActive == false)
             return ResponseDto<List<ArtifactContentResponseDto>>.Fail("Không tìm thấy hiện vật.", 404);
-        var hasPackage = commerce != null ? await commerce.CanReadArtifact(artifactId, userId) : artifact.AccessLevel == "free";
+        var hasPremiumFeatures = commerce is not null
+            && await commerce.CanUsePremiumArtifactFeatures(artifactId, userId);
         var versions = await repository.GetAllPublishedByArtifactIdAsync(artifactId);
         return ResponseDto<List<ArtifactContentResponseDto>>.Success(versions.Select(v =>
         {
             var content = Map(v);
-            if (!hasPackage) content.AudioUrl = null;
+            if (!hasPremiumFeatures) content.AudioUrl = null;
             return content;
         }).ToList());
     }

@@ -38,15 +38,10 @@ public class ArtifactAssetService(
             ));
     }
 
-    private async Task<bool> CanReadArtifactAssetsAsync(Artifact artifact, Guid? userId)
+    private async Task<bool> CanReadPremiumFeaturesAsync(Artifact artifact, Guid? userId)
     {
-        if (userId.HasValue) {
-            var isAdmin = await (from ur in db.UserRoles join role in db.Roles on ur.RoleId equals role.Id where ur.UserId == userId.Value && role.Name == RoleNames.Admin select ur).AnyAsync();
-            if (await CanManageArtifactAsync(userId.Value, isAdmin, artifact)) return true;
-        }
-        if (commerce is not null)
-            return await commerce.CanReadArtifact(artifact.Id, userId);
-        return artifact.AccessLevel == "free";
+        if (await CanPreviewAsync(artifact, userId)) return true;
+        return commerce is not null && await commerce.CanUsePremiumArtifactFeatures(artifact.Id, userId);
     }
 
     private async Task<bool> CanPreviewAsync(Artifact artifact, Guid? userId)
@@ -76,7 +71,7 @@ public class ArtifactAssetService(
         if (!published) return false;
         // Images are the QR preview for every artifact; other assets remain package benefits.
         return string.Equals(media.MediaType, "image", StringComparison.OrdinalIgnoreCase)
-            || await CanReadArtifactAssetsAsync(media.Artifact, userId);
+            || await CanReadPremiumFeaturesAsync(media.Artifact, userId);
     }
 
     public static ArtifactMediaResponseDto MapMedia(ArtifactMedia m) => new()
@@ -121,7 +116,7 @@ public class ArtifactAssetService(
 
         var query = db.ArtifactMedias.AsNoTracking().Where(m => m.ArtifactId == artifactId);
         var preview = await CanPreviewAsync(artifact, userId);
-        var hasPackage = await CanReadArtifactAssetsAsync(artifact, userId);
+        var hasPackage = await CanReadPremiumFeaturesAsync(artifact, userId);
         if (!preview)
         {
             query = VisibleMedia(query, artifactId);
@@ -293,7 +288,7 @@ public class ArtifactAssetService(
         if (model is null)
             return ResponseDto<Artifact3DModelResponseDto>.Fail("Hiện vật chưa có mô hình 3D.", 404);
 
-        if (!await CanReadArtifactAssetsAsync(artifact, userId))
+        if (!await CanReadPremiumFeaturesAsync(artifact, userId))
             return ResponseDto<Artifact3DModelResponseDto>.Fail("Cần pass còn hiệu lực để xem mô hình 3D.", 403);
 
         return ResponseDto<Artifact3DModelResponseDto>.Success(Map3DModel(model));
@@ -469,7 +464,7 @@ public class ArtifactAssetService(
         if (model is null)
             return ResponseDto<(Stream, string, string)>.Fail("Hiện vật chưa có mô hình 3D.", 404);
 
-        if (!await CanReadArtifactAssetsAsync(model.Artifact, userId))
+        if (!await CanReadPremiumFeaturesAsync(model.Artifact, userId))
             return ResponseDto<(Stream, string, string)>.Fail("Cần pass còn hiệu lực cho nội dung premium này.", 403);
 
         if (model.FileFormat == "sketchfab")
@@ -515,7 +510,7 @@ public class ArtifactAssetService(
         if (artifact is null)
             return ResponseDto<ArtifactViewerResponseDto>.Fail("Không tìm thấy hiện vật.", 404);
 
-        var hasPackage = await CanReadArtifactAssetsAsync(artifact, userId);
+        var hasPackage = await CanReadPremiumFeaturesAsync(artifact, userId);
 
         var contentsQuery = db.ArtifactContentVersions.AsNoTracking()
             .Include(v => v.Content)

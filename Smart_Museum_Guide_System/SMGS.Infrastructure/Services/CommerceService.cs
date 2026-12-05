@@ -611,5 +611,16 @@ public partial class CommerceService(ApplicationDbContext db,
         if (r == null) return a.AccessLevel == "free";
         return (await Access(r.Id, user)).Allowed;
     }
+
+    public async Task<bool> CanUsePremiumArtifactFeatures(int artifactId, Guid? user)
+    {
+        var artifact = await db.Artifacts.AsNoTracking()
+            .SingleOrDefaultAsync(a => a.Id == artifactId && a.IsActive);
+        if (artifact is null) return false;
+        var resource = await db.CommerceResources.AsNoTracking()
+            .SingleOrDefaultAsync(r => r.ArtifactId == artifactId);
+        if (resource is null) return artifact.AccessLevel == "free";
+        return (await Access(resource.Id, user)).Allowed;
+    }
 }
 

@@ -42,6 +42,7 @@ public interface ICommerceService
     Task<IReadOnlyList<ReportRequestDto>> GetReportRequests(int museumId, Guid staff, bool admin);
     Task<AccessResponse> Access(int resourceId, Guid? user);
     Task<bool> CanReadArtifact(int artifactId, Guid? user);
+    Task<bool> CanUsePremiumArtifactFeatures(int artifactId, Guid? user);
     Task<PaginatedResponseDto<RefundListItemDto>> GetRefundList(int? museumId, DateTime? fromUtc, DateTime? toUtc, string? scope, int page, int pageSize, Guid staff, bool isPrivileged);
     Task<RefundExecutionResponse> ProcessRefund(Guid orderId, Guid staffId, ProcessRefundRequest request);
 }

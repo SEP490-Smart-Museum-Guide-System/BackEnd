@@ -4,7 +4,7 @@
 
 Không cần đổi địa chỉ API, đăng nhập hay tạo luồng kết nối mới. FE đang gọi đúng các endpoint quét QR và nội dung đã xuất bản. Thành viên FE cần rà soát cách hiển thị theo payload mới sau khi backend được cập nhật.
 
-Backend quyết định quyền truy cập. Không khóa toàn bộ hiện vật chỉ vì accessLevel = premium: khách chưa mua gói vẫn xem được ảnh và mô tả chữ.
+Backend quyết định quyền truy cập. Hiện vật không nằm trong gói dịch vụ mở toàn bộ; hiện vật thuộc gói trả phí chỉ mở ảnh và mô tả chữ cho khách chưa có quyền mua gói.
 
 ## Luồng quét QR
 
@@ -13,6 +13,8 @@ Backend quyết định quyền truy cập. Không khóa toàn bộ hiện vật
 GET /api/artifacts/scan/{qrCode}
 
 Endpoint công khai. Nếu người dùng đã đăng nhập, gửi access token hiện tại để backend nhận diện quyền gói.
+
+Hiện vật không gắn Commerce Resource hoặc có mức free được xem đầy đủ. Để hiện vật thuộc gói trả phí, cấu hình Commerce Resource ở mức premium và đưa resource đó vào gói dịch vụ.
 
 Khi khách chưa mua gói, phản hồi hiện vật tính phí có dạng:
 
@@ -40,7 +42,7 @@ Khi khách chưa mua gói, phản hồi hiện vật tính phí có dạng:
       }
     }
 
-Hiển thị ảnh có mediaType = image và văn bản trong contents. Chỉ hiển thị chức năng 3D khi model3D khác null; chỉ hiện điều khiển audio khi có audioUrl.
+Hiển thị ảnh có mediaType = image và văn bản trong contents. Chỉ hiển thị 3D khi model3D khác null; chỉ hiện audio khi backend cấp audioUrl. Hiện vật free có thể dùng TTS từ văn bản; không tự tạo audio local cho hiện vật trả phí khi backend ẩn audioUrl.
 
 ## Các API hiện có
 
@@ -57,9 +59,9 @@ Tiếp tục dùng base URL, service API và cơ chế token đang có. Media UR
 
 | Trạng thái quyền | Ảnh | Mô tả chữ | Audio | Mô hình 3D |
 |---|---|---|---|---|
-| Hiện vật miễn phí | Hiển thị | Hiển thị | Hiển thị nếu có | Hiển thị nếu có |
-| Hiện vật tính phí, chưa có gói | Hiển thị | Hiển thị | Ẩn/khóa | Ẩn/khóa |
-| Hiện vật tính phí, có quyền gói | Hiển thị | Hiển thị | Hiển thị nếu có | Hiển thị nếu có |
+| Hiện vật không thuộc gói dịch vụ | Hiển thị | Hiển thị | Hiển thị nếu có | Hiển thị nếu có |
+| Hiện vật thuộc gói trả phí, chưa có quyền | Hiển thị | Hiển thị | Ẩn/khóa | Ẩn/khóa |
+| Hiện vật thuộc gói trả phí, có quyền | Hiển thị | Hiển thị | Hiển thị nếu có | Hiển thị nếu có |
 
 Không suy ra quyền xem ảnh/văn bản chỉ từ accessLevel. Nếu endpoint audio hoặc 3D trả 403, giữ nội dung ảnh/văn bản trên màn hình và hiển thị trạng thái cần gói cho riêng tính năng đó. Không lấy URL audio/3D từ cache hoặc object cũ để bỏ qua phản hồi backend.
 
@@ -68,7 +70,7 @@ Không suy ra quyền xem ảnh/văn bản chỉ từ accessLevel. Nếu endpoin
 1. Bỏ điều kiện chặn toàn bộ nội dung khi accessLevel là premium.
 2. Tải và hiển thị description/title dù hiện vật tính phí.
 3. Lọc media theo mediaType = image cho phần ảnh.
-4. Ẩn audio và 3D khi URL/metadata bị null; xử lý 403 riêng cho từng chức năng.
+4. Chỉ mở audio/3D theo quyền backend; hiện vật free có thể dùng TTS từ văn bản, còn hiện vật trong gói trả phí không được tạo audio local khi audioUrl bị ẩn.
 5. Xóa cache nội dung cũ hoặc không dùng lại URL audio/3D đã lưu từ lần tải trước.
 6. Không thay đổi route QR, ApiConfig.baseUrl hoặc cơ chế token.
 

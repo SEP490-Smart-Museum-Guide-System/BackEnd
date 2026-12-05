@@ -52,10 +52,9 @@ public class ArtifactService(
     private async Task ApplyEntitlementAsync(Artifact artifact, ArtifactResponseDto dto, Guid? userId, bool bypassEntitlement)
     {
         if (bypassEntitlement) return;
-        var hasPackage = commerce != null
-            ? await commerce.CanReadArtifact(artifact.Id, userId)
-            : artifact.AccessLevel == "free";
-        if (hasPackage) return;
+        var hasPremiumFeatures = commerce is not null
+            && await commerce.CanUsePremiumArtifactFeatures(artifact.Id, userId);
+        if (hasPremiumFeatures) return;
         dto.Model3D = null;
         dto.Media = dto.Media.Where(media => media.MediaType == "image").ToList();
     }
@@ -161,7 +160,8 @@ public class ArtifactService(
         if (artifact is null)
             return ResponseDto<ArtifactScanResponseDto>.Fail("Không tìm thấy hiện vật với mã QR này.", 404);
 
-        var hasPackage = commerce != null ? await commerce.CanReadArtifact(artifact.Id, userId) : artifact.AccessLevel == "free";
+        var hasPremiumFeatures = commerce is not null
+            && await commerce.CanUsePremiumArtifactFeatures(artifact.Id, userId);
         var publishedVersions = await contentRepo.GetAllPublishedByArtifactIdAsync(artifact.Id);
 
         var scanDto = new ArtifactScanResponseDto
@@ -179,15 +179,15 @@ public class ArtifactService(
             MapX = artifact.MapX,
             MapY = artifact.MapY,
             Topics = MapTopics(artifact),
-            Model3D = hasPackage && artifact.Model3D is not null ? Map3D(artifact.Model3D) : null,
-            Media = MapMediaList(artifact).Where(m => m.MediaType == "image" || hasPackage).ToList(),
+            Model3D = hasPremiumFeatures && artifact.Model3D is not null ? Map3D(artifact.Model3D) : null,
+            Media = MapMediaList(artifact).Where(m => m.MediaType == "image" || hasPremiumFeatures).ToList(),
             Contents = publishedVersions.Select(v => new ArtifactScanContentDto
             {
                 LanguageCode = v.Content.LanguageCode,
                 Title = v.Title,
                 Description = v.Description,
                 NarrationText = v.NarrationText,
-                AudioUrl = hasPackage ? v.AudioUrl : null
+                AudioUrl = hasPremiumFeatures ? v.AudioUrl : null
             }).ToList()
         };
 
