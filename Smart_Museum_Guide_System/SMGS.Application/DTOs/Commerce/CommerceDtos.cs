@@ -162,7 +162,10 @@ public record RefundListItemDto(
     DateTime CreatedAt,
     DateTime? PaidAt,
     DateTime? CancelledAt,
-    string? LatestReason);
+    string? LatestReason,
+    int? ComplaintId = null,
+    DateTime? RequestedAt = null,
+    string? RequestReason = null);
 
 public class CommerceException(string message, int statusCode = 400) : Exception(message)
 {

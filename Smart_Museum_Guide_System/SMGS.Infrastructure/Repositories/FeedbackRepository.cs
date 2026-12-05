@@ -179,4 +179,59 @@ public class ComplaintRepository(ApplicationDbContext db) : IComplaintRepository
 
         return rows.ToDictionary(x => x.Id, x => x.Name);
     }
+
+    public async Task<string?> ValidateRefundRequestAsync(Guid visitorId, string body)
+    {
+        if (!ComplaintTags.IsRefundRequest(body))
+            return null;
+
+        var orderRef = ComplaintTags.ExtractOrderRef(body);
+        if (string.IsNullOrWhiteSpace(orderRef))
+            return "Vui lòng chọn đơn hàng hợp lệ cần hoàn tiền.";
+
+        var buyerOrders = await db.PurchaseOrders
+            .AsNoTracking()
+            .Where(o => o.BuyerId == visitorId)
+            .ToListAsync();
+
+        var order = buyerOrders.FirstOrDefault(o =>
+            Guid.TryParse(orderRef, out var parsed)
+                ? o.Id == parsed
+                : o.Id.ToString("D").StartsWith(orderRef, StringComparison.OrdinalIgnoreCase));
+
+        if (order is null)
+            return "Không tìm thấy đơn hàng thuộc tài khoản của bạn.";
+
+        if (order.Status == "cancelled" || order.CancelledAt != null || order.RefundedAmount >= order.Amount)
+            return "Đơn hàng này đã được hủy hoặc hoàn tiền trước đó.";
+
+        if (order.Status != "paid")
+            return "Chỉ có thể gửi yêu cầu hoàn tiền cho đơn hàng đã thanh toán.";
+
+        var hasCheckedIn = await db.Set<AdmissionCheckIn>()
+            .AsNoTracking()
+            .AnyAsync(c => c.OrderId == order.Id);
+        if (hasCheckedIn)
+            return "Vé vào cổng của đơn hàng này đã được sử dụng, không thể hoàn tiền.";
+
+        var todayVn = ComplaintTags.ToVietnamDate(DateTime.UtcNow);
+        var daysBefore = order.VisitDate.DayNumber - todayVn.DayNumber;
+        if (daysBefore < 2)
+            return "Đơn hàng còn dưới 2 ngày trước ngày tham quan nên không đủ điều kiện hoàn tiền theo chính sách (≥ 3 ngày: 100%, đúng 2 ngày: 50%, < 2 ngày: 0%).";
+
+        var openComplaints = await db.Complaints
+            .AsNoTracking()
+            .Where(c => c.VisitorId == visitorId
+                && (c.Status == ComplaintStatus.New || c.Status == ComplaintStatus.InProgress))
+            .Select(c => c.Body)
+            .ToListAsync();
+
+        if (openComplaints.Any(existingBody => ComplaintTags.IsRefundRequest(existingBody)
+            && ComplaintTags.MatchesOrder(existingBody, order.Id)))
+        {
+            return "Đơn hàng này đang có một yêu cầu hoàn tiền chờ xử lý. Vui lòng theo dõi tiến độ bên dưới.";
+        }
+
+        return null;
+    }
 }

@@ -491,6 +491,172 @@ internal static class GuideAndDashboardDbChecks
         Check(exportFailed && reqList.Any(r => r.Status == ReportRequestStatuses.Failed) && reqList.Any(r => r.Status == ReportRequestStatuses.Ready),
             "Invalid ReportRequest transitions Requested -> Failed and persists request history.");
 
-        Console.WriteLine("PASS: GuideHistoryService, DashboardService, ComplaintStatusHistory, Staff Refund, AiMonitoring and ReportExport EF InMemory checks.");
+        // E2E WF-05 Refund Request Routing, <2-Day Block, Submission-Date Rate & Wallet Credit
+        var todayVn = SMGS.Domain.Entities.ComplaintTags.ToVietnamDate(DateTime.UtcNow);
+        var orderTooClose = new PurchaseOrder
+        {
+            Id = Guid.NewGuid(),
+            BuyerId = visitorId,
+            MuseumId = museum1.Id,
+            ProductId = 1,
+            ProductName = "Vé sát ngày (<2 ngày)",
+            ProductKind = "admission",
+            Amount = 100000m,
+            Currency = "VND",
+            Seats = 1,
+            ValidityHours = 24,
+            VisitDate = todayVn.AddDays(1),
+            Status = "paid",
+            CreatedAt = DateTime.UtcNow.AddHours(-1),
+            PaidAt = DateTime.UtcNow.AddHours(-1),
+            ExpiresAt = DateTime.UtcNow.AddHours(24)
+        };
+        var orderEligible100 = new PurchaseOrder
+        {
+            Id = Guid.NewGuid(),
+            BuyerId = visitorId,
+            MuseumId = museum1.Id,
+            ProductId = 1,
+            ProductName = "Vé vào cổng E2E 100%",
+            ProductKind = "admission",
+            Amount = 150000m,
+            Currency = "VND",
+            Seats = 1,
+            ValidityHours = 24,
+            VisitDate = todayVn.AddDays(3),
+            Status = "paid",
+            CreatedAt = DateTime.UtcNow.AddHours(-1),
+            PaidAt = DateTime.UtcNow.AddHours(-1),
+            ExpiresAt = DateTime.UtcNow.AddDays(4)
+        };
+        var orderEligible50 = new PurchaseOrder
+        {
+            Id = Guid.NewGuid(),
+            BuyerId = visitorId,
+            MuseumId = museum1.Id,
+            ProductId = 1,
+            ProductName = "Gói số E2E 50% duyệt trễ",
+            ProductKind = "digital",
+            Amount = 80000m,
+            Currency = "VND",
+            Seats = 1,
+            ValidityHours = 24,
+            VisitDate = todayVn.AddDays(2),
+            Status = "paid",
+            CreatedAt = DateTime.UtcNow.AddHours(-1),
+            PaidAt = DateTime.UtcNow.AddHours(-1),
+            ExpiresAt = DateTime.UtcNow.AddDays(3)
+        };
+        db.PurchaseOrders.AddRange(orderTooClose, orderEligible100, orderEligible50);
+        db.Set<AdmissionTicket>().Add(new AdmissionTicket
+        {
+            OrderId = orderEligible100.Id,
+            Code = "E2E-TKT-100",
+            Quantity = 1,
+            Amount = 150000m
+        });
+        await db.SaveChangesAsync();
+
+        var walletBeforeE2e = (await commerceSvc.Wallet(visitorId)).Balances
+            .FirstOrDefault(b => b.Currency == "VND")?.Balance ?? 0m;
+
+        var blockedTooClose = await complaintSvc.CreateAsync(visitorId, new()
+        {
+            Subject = "Yêu cầu hoàn tiền sát ngày",
+            Body = $"[Loại: Hoàn tiền]\n[Mã đơn: #{orderTooClose.Id}]\nXin hoàn vé sát ngày"
+        });
+        Check(blockedTooClose.StatusCode == 400, "Refund request for <2 days order must be rejected (400).");
+
+        var validRefundReq = await complaintSvc.CreateAsync(visitorId, new()
+        {
+            Subject = "Yêu cầu hoàn tiền đơn 100%",
+            Body = $"[Loại: Hoàn tiền]\n[Mã đơn: #{orderEligible100.Id}]\nĐổi kế hoạch tham quan"
+        });
+        Check(validRefundReq.StatusCode == 201, "Eligible >=3 days order submits refund request.");
+
+        var duplicateRefundReq = await complaintSvc.CreateAsync(visitorId, new()
+        {
+            Subject = "Gửi lại lần 2",
+            Body = $"[Loại: Hoàn tiền]\n[Mã đơn: #{orderEligible100.Id}]\nGửi trùng"
+        });
+        Check(duplicateRefundReq.StatusCode == 400, "Duplicate open refund request for same order is blocked.");
+
+        var serviceCase = await complaintSvc.CreateAsync(visitorId, new()
+        {
+            Subject = "Khiếu nại dịch vụ",
+            Body = "[Loại: Khiếu nại dịch vụ]\nQuầy hướng dẫn đóng sớm"
+        });
+        var techCase = await complaintSvc.CreateAsync(visitorId, new()
+        {
+            Subject = "Lỗi kỹ thuật / AI",
+            Body = "[Loại: Lỗi kỹ thuật / AI]\nTTS không phát âm thanh"
+        });
+        Check(serviceCase.StatusCode == 201 && techCase.StatusCode == 201
+            && SMGS.Domain.Entities.ComplaintTags.DetectCategory(validRefundReq.Data!.Body) == "refund"
+            && SMGS.Domain.Entities.ComplaintTags.DetectCategory(serviceCase.Data!.Body) == "service"
+            && SMGS.Domain.Entities.ComplaintTags.DetectCategory(techCase.Data!.Body) == "technical",
+            "3 mobile categories classify cleanly into refund, service, and technical.");
+
+        var requestedList = await commerceSvc.GetRefundList(museum1.Id, null, null, "requested", 1, 20, staffId, true);
+        Check(requestedList.Items.Any(i => i.OrderId == orderEligible100.Id
+                && i.ComplaintId == validRefundReq.Data.Id
+                && i.RequestReason == "Đổi kế hoạch tham quan")
+            && requestedList.Items.All(i => i.OrderId != orderEligible50.Id),
+            "GetRefundList(scope=requested) only returns paid orders with open visitor refund requests.");
+
+        var exec100 = await commerceSvc.ProcessRefund(orderEligible100.Id, staffId, new()
+        {
+            Approved = true,
+            OverridePercentage = null,
+            Reason = "Duyệt hoàn E2E 100%",
+            ComplaintId = validRefundReq.Data.Id
+        });
+        Check(exec100.Approved && exec100.RefundedAmount == 150000m && exec100.Status == "cancelled",
+            "Policy-based 100% refund credits full amount and cancels order.");
+
+        var ticketAfterRefund = await db.Set<AdmissionTicket>().SingleAsync(t => t.OrderId == orderEligible100.Id);
+        var complaintAfter100 = await complaintSvc.GetByIdAsync(validRefundReq.Data.Id);
+        var requestedAfter100 = await commerceSvc.GetRefundList(museum1.Id, null, null, "requested", 1, 20, staffId, true);
+        Check(ticketAfterRefund.CancelledAt != null
+            && complaintAfter100.Data!.Status == ComplaintStatus.Resolved
+            && requestedAfter100.Items.All(i => i.OrderId != orderEligible100.Id),
+            "Full refund cancels AdmissionTicket, resolves linked Complaint, and removes item from pending requested queue.");
+
+        var blockedCancelledReq = await complaintSvc.CreateAsync(visitorId, new()
+        {
+            Subject = "Gửi lại đơn đã hủy",
+            Body = $"[Loại: Hoàn tiền]\n[Mã đơn: #{orderEligible100.Id}]\nChọn lại đơn đã hủy"
+        });
+        Check(blockedCancelledReq.StatusCode == 400, "Refund request on already-cancelled/refunded order is rejected (400).");
+
+        var req50 = await complaintSvc.CreateAsync(visitorId, new()
+        {
+            Subject = "Yêu cầu hoàn 50%",
+            Body = $"[Loại: Hoàn tiền]\n[Mã đơn: #{orderEligible50.Id}]\nXin hoàn trước 2 ngày"
+        });
+        Check(req50.StatusCode == 201, "2-day-before order accepted for refund request.");
+        // Simulate staff reviewing 2 days later (VisitDate == todayVn, so LocalToday() would be 0%, while complaint.CreatedAt was 2 days before VisitDate => 50%).
+        var trackedOrder50 = await db.PurchaseOrders.SingleAsync(o => o.Id == orderEligible50.Id);
+        var trackedReq50 = await db.Complaints.SingleAsync(c => c.Id == req50.Data!.Id);
+        trackedOrder50.VisitDate = todayVn;
+        trackedReq50.CreatedAt = DateTime.UtcNow.AddDays(-2);
+        await db.SaveChangesAsync();
+
+        var exec50 = await commerceSvc.ProcessRefund(orderEligible50.Id, staffId, new()
+        {
+            Approved = true,
+            OverridePercentage = null,
+            Reason = "Duyệt theo ngày gửi yêu cầu (50%)",
+            ComplaintId = req50.Data!.Id
+        });
+        Check(exec50.Approved && exec50.RefundedAmount == 40000m && exec50.Status == "cancelled",
+            "Late staff review calculates 50% from complaint.CreatedAt (not LocalToday) and cancels policy-refunded order.");
+
+        var walletAfterE2e = (await commerceSvc.Wallet(visitorId)).Balances
+            .FirstOrDefault(b => b.Currency == "VND")?.Balance ?? 0m;
+        Check(walletAfterE2e == walletBeforeE2e + 190000m,
+            $"Wallet balance reflects both 100% and 50% refunds (before={walletBeforeE2e}, after={walletAfterE2e}).");
+
+        Console.WriteLine("PASS: GuideHistoryService, DashboardService, ComplaintStatusHistory, Staff Refund, E2E 3-way Routing, Submission-Date Policy & Wallet Credit checks.");
     }
 }
