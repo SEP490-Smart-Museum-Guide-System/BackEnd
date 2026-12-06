@@ -416,6 +416,16 @@ public partial class CommerceService(ApplicationDbContext db,
         date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), VisitTimeZone);
 
     private static string Hash(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+    private static string NewGroupKey()
+    {
+        const string chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        while (true)
+        {
+            var k = RandomNumberGenerator.GetString(chars, 10);
+            if (k.Any(char.IsUpper) && k.Any(char.IsLower) && k.Any(char.IsDigit)) return k;
+        }
+    }
+
     public async Task<GroupKeyResponse> IssueGroupKey(Guid orderId, Guid buyer)
     {
         await using var tx = await db.Database.BeginTransactionAsync();
@@ -425,7 +435,7 @@ public partial class CommerceService(ApplicationDbContext db,
         if (o.Seats <= 1) throw new CommerceException("Chỉ gói nhiều người có key.");
         var remaining = o.Seats - await db.MuseumPasses.CountAsync(p => p.OrderId == orderId);
         if (remaining <= 0) throw new CommerceException("Gói đã đủ người nhận.", 409);
-        var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)); o.GroupKeyHash = Hash(key);
+        var key = NewGroupKey(); o.GroupKeyHash = Hash(key);
         await db.SaveChangesAsync(); await tx.CommitAsync(); return new(key, remaining);
     }
 
