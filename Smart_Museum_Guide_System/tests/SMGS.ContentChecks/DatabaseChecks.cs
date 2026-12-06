@@ -93,11 +93,12 @@ internal static class DatabaseChecks
             var topicService = new TopicService(db);
             using var storageProvider = new ServiceCollection().AddSingleton<IFileStorageService, TestFileStorage>().BuildServiceProvider();
             var assetStore = new ArtifactAssetStore(testConfig, storageProvider);
-            var assetService = new ArtifactAssetService(db, assetStore);
+            var commerce = scope.ServiceProvider.GetRequiredService<ICommerceService>();
+            var assetService = new ArtifactAssetService(db, assetStore, commerce);
             var artifactService = new ArtifactService(
                 new ArtifactRepository(db),
                 new ArtifactContentRepository(db),
-                new QrCodeService());
+                new QrCodeService(), commerce);
 
             var adminUser = await db.Users.SingleAsync(u => u.Email == "admin@museum.vn");
             var curatorUser = await db.Users.SingleAsync(u => u.Email == "curator@museum.vn");
