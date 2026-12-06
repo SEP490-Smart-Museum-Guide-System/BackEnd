@@ -44,6 +44,10 @@ foreach (var name in new[] { nameof(CommerceController.ConfirmPayment), nameof(C
 }
 Check(typeof(CommerceController).GetMethod(nameof(CommerceController.GetRefunds))!.GetCustomAttribute<AuthorizeAttribute>()?.Roles == $"{RoleNames.Admin},{RoleNames.Staff},{RoleNames.MuseumStaff}", "GetRefunds requires Admin, Staff or MuseumStaff.");
 Check(typeof(CommerceController).GetMethod(nameof(CommerceController.ProcessRefund))!.GetCustomAttribute<AuthorizeAttribute>()?.Roles == $"{RoleNames.Admin},{RoleNames.Staff}", "ProcessRefund requires Admin or Staff.");
+Check(typeof(OrderResponse).GetProperty(nameof(OrderResponse.RefundedAmount)) is not null
+    && typeof(OrderResponse).GetProperty(nameof(OrderResponse.CancelledAt)) is not null
+    && typeof(OrderResponse).GetProperty(nameof(OrderResponse.DigitalCancelledAt)) is not null,
+    "OrderResponse includes RefundedAmount, CancelledAt, and DigitalCancelledAt.");
 foreach (var name in new[] { "Create", "Update", "Delete", "RegenerateQr" })
     Check(typeof(ArtifactsController).GetMethod(name)!.IsDefined(typeof(AuthorizeAttribute)) &&
         !typeof(ArtifactsController).GetMethod(name)!.IsDefined(typeof(AllowAnonymousAttribute)), "Artifact mutation cannot bypass premium configuration.");

@@ -79,7 +79,7 @@ public partial class CommerceService
 
         if (normalizedScope == "requested")
         {
-            var requestedQuery = query.Where(o => o.Status == "paid" && o.RefundedAmount < o.Amount && o.CancelledAt == null);
+            var requestedQuery = query.Where(o => o.Status == "paid" || o.Status == "cancelled");
             if (from.HasValue)
                 requestedQuery = requestedQuery.Where(o => o.CreatedAt >= from.Value);
             if (to.HasValue)
@@ -193,13 +193,6 @@ public partial class CommerceService
         await using var tx = useTx ? await db.Database.BeginTransactionAsync() : null;
 
         var order = await LockOrLoadOrderAsync(orderId);
-        if (order.Status == "cancelled" || order.CancelledAt != null)
-            throw new CommerceException("Đơn hàng đã được hủy trước đó.", 409);
-        if (order.Status != "paid")
-            throw new CommerceException("Chỉ có thể hoàn tiền cho đơn hàng đã thanh toán.", 400);
-        if (order.RefundedAmount >= order.Amount)
-            throw new CommerceException("Đơn hàng này đã được hoàn toàn bộ tiền trước đó.", 409);
-
         var now = (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         Complaint? complaint = null;
         if (request.ComplaintId.HasValue)
@@ -208,6 +201,43 @@ public partial class CommerceService
                 ?? throw new CommerceException("Không tìm thấy khiếu nại liên kết với yêu cầu hoàn tiền.", 404);
             if (complaint.Status == ComplaintStatus.Closed)
                 throw new CommerceException("Khiếu nại liên kết đã được đóng, không thể xử lý hoàn tiền bổ sung.", 409);
+        }
+
+        // Load all open refund complaints linked to this order so duplicate requests (e.g. from legacy flows) are closed together.
+        var matchingOpenComplaints = (await db.Complaints
+            .Where(c => c.VisitorId == order.BuyerId
+                && (c.Status == ComplaintStatus.New || c.Status == ComplaintStatus.InProgress))
+            .OrderByDescending(c => c.CreatedAt)
+            .ToListAsync())
+            .Where(c => ComplaintTags.IsRefundRequest(c.Body) && ComplaintTags.MatchesOrder(c.Body, order.Id))
+            .ToList();
+
+        if (complaint is not null
+            && complaint.Status != ComplaintStatus.Resolved
+            && complaint.Status != ComplaintStatus.Closed
+            && matchingOpenComplaints.All(c => c.Id != complaint.Id))
+        {
+            matchingOpenComplaints.Insert(0, complaint);
+        }
+
+        if (request.Approved)
+        {
+            if (order.Status == "cancelled" || order.CancelledAt != null)
+                throw new CommerceException("Đơn hàng đã được hủy trước đó.", 409);
+            if (order.Status != "paid")
+                throw new CommerceException("Chỉ có thể hoàn tiền cho đơn hàng đã thanh toán.", 400);
+            if (order.RefundedAmount >= order.Amount)
+                throw new CommerceException("Đơn hàng này đã được hoàn toàn bộ tiền trước đó.", 409);
+        }
+        else
+        {
+            if (order.Status != "paid" && order.Status != "cancelled")
+                throw new CommerceException("Chỉ có thể hoàn tiền cho đơn hàng đã thanh toán.", 400);
+            if ((order.Status == "cancelled" || order.CancelledAt != null || order.RefundedAmount >= order.Amount)
+                && matchingOpenComplaints.Count == 0)
+            {
+                throw new CommerceException("Đơn hàng đã được hủy hoặc hoàn toàn bộ tiền trước đó.", 409);
+            }
         }
 
         decimal refundAmount = 0m;
@@ -262,24 +292,27 @@ public partial class CommerceService
             }
         }
 
-        if (complaint is not null)
+        var nextComplaintStatus = request.Approved ? ComplaintStatus.Resolved : ComplaintStatus.Closed;
+        var nextResolutionNote = request.Approved
+            ? $"Đã duyệt hoàn {refundAmount:N0} {order.Currency}: {cleanReason}"
+            : $"Đóng yêu cầu không đủ điều kiện hoàn tiền: {cleanReason}";
+
+        foreach (var openComplaint in matchingOpenComplaints)
         {
-            var prevStatus = complaint.Status;
-            complaint.AssignedTo ??= staffId;
-            complaint.Status = ComplaintStatus.Resolved;
-            complaint.ResolutionNote = request.Approved
-                ? $"Đã duyệt hoàn {refundAmount:N0} {order.Currency}: {cleanReason}"
-                : $"Từ chối hoàn tiền: {cleanReason}";
-            complaint.UpdatedAt = now;
-            complaint.ResolvedAt ??= now;
+            var prevStatus = openComplaint.Status;
+            openComplaint.AssignedTo ??= staffId;
+            openComplaint.Status = nextComplaintStatus;
+            openComplaint.ResolutionNote = nextResolutionNote;
+            openComplaint.UpdatedAt = now;
+            openComplaint.ResolvedAt ??= now;
 
             db.ComplaintStatusHistories.Add(new ComplaintStatusHistory
             {
-                ComplaintId = complaint.Id,
+                ComplaintId = openComplaint.Id,
                 FromStatus = prevStatus,
-                ToStatus = ComplaintStatus.Resolved,
+                ToStatus = nextComplaintStatus,
                 ChangedBy = staffId,
-                Note = complaint.ResolutionNote,
+                Note = nextResolutionNote,
                 ChangedAt = now
             });
         }
@@ -292,17 +325,17 @@ public partial class CommerceService
 
         var message = request.Approved
             ? $"Đã hoàn {refundAmount:N0} {order.Currency} vào ví khách tham quan."
-            : "Đã ghi nhận từ chối yêu cầu hoàn tiền.";
+            : "Đã đóng yêu cầu hoàn tiền không đủ điều kiện.";
 
         if (notifications is not null && order.BuyerId != Guid.Empty)
         {
             await notifications.NotifyUserAsync(
                 order.BuyerId,
                 NotificationTypes.RefundProcessed,
-                request.Approved ? "Yêu cầu hoàn tiền đã được duyệt" : "Yêu cầu hoàn tiền bị từ chối",
+                request.Approved ? "Yêu cầu hoàn tiền đã được duyệt" : "Yêu cầu hoàn tiền đã được đóng",
                 request.Approved
                     ? $"Đơn hàng {order.ProductName} đã được hoàn {refundAmount:N0} {order.Currency} vào ví. Lý do: {cleanReason}"
-                    : $"Yêu cầu hoàn tiền cho đơn hàng {order.ProductName} chưa được chấp thuận. Lý do: {cleanReason}",
+                    : $"Yêu cầu hoàn tiền cho đơn hàng {order.ProductName} đã được đóng vì không đủ điều kiện. Lý do: {cleanReason}",
                 NotificationReferenceTypes.PurchaseOrder,
                 order.Id.ToString(),
                 $"/orders/{order.Id}",

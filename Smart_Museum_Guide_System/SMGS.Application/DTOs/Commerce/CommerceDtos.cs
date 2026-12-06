@@ -54,6 +54,9 @@ public record OrderResponse(Guid Id, int MuseumId, string ProductName, string Pr
     Dictionary<string, string> BuyerDetails, string Status, DateTime CreatedAt, DateTime? PaidAt, DateTime? ExpiresAt)
 {
     public decimal VoucherDiscount { get; init; }
+    public decimal RefundedAmount { get; init; }
+    public DateTime? CancelledAt { get; init; }
+    public DateTime? DigitalCancelledAt { get; init; }
 }
 public record GroupKeyResponse(string Key, int RemainingClaims);
 public record RevenueResponse(string Currency, int PaidOrders, decimal Revenue, int FailedAttempts)

@@ -657,6 +657,73 @@ internal static class GuideAndDashboardDbChecks
         Check(walletAfterE2e == walletBeforeE2e + 190000m,
             $"Wallet balance reflects both 100% and 50% refunds (before={walletBeforeE2e}, after={walletAfterE2e}).");
 
+        // Regression checks for OrderResponse metadata + legacy duplicate/expired refund complaints (#REQ-3 case).
+        var ordersDto = (await commerceSvc.Orders(visitorId, 1, 100))
+            .Concat(await commerceSvc.Orders(visitorId, 2, 100))
+            .ToList();
+        var dto100 = ordersDto.Single(o => o.Id == orderEligible100.Id);
+        Check(dto100.RefundedAmount == 150000m && dto100.CancelledAt != null,
+            "OrderResponse exposes RefundedAmount and CancelledAt for mobile refund filtering.");
+
+        var expiredLegacyOrder = new PurchaseOrder
+        {
+            Id = Guid.NewGuid(),
+            BuyerId = visitorId,
+            MuseumId = museum1.Id,
+            ProductId = 1,
+            ProductName = "Đơn cũ quá hạn",
+            ProductKind = "digital",
+            Amount = 60000m,
+            Currency = "VND",
+            Seats = 1,
+            ValidityHours = 24,
+            VisitDate = todayVn.AddDays(-1),
+            Status = "paid",
+            CreatedAt = DateTime.UtcNow.AddDays(-3),
+            PaidAt = DateTime.UtcNow.AddDays(-3),
+            ExpiresAt = DateTime.UtcNow.AddDays(-2)
+        };
+        db.PurchaseOrders.Add(expiredLegacyOrder);
+        var legacyDup1 = new Complaint
+        {
+            VisitorId = visitorId,
+            Subject = "Đơn cũ trùng #1",
+            Body = $"[Mã đơn: #{expiredLegacyOrder.Id}]\nhhhh",
+            Status = ComplaintStatus.InProgress,
+            CreatedAt = DateTime.UtcNow.AddDays(-2)
+        };
+        var legacyDup2 = new Complaint
+        {
+            VisitorId = visitorId,
+            Subject = "Đơn cũ trùng #2",
+            Body = $"[Mã đơn: #{expiredLegacyOrder.Id}]\naaaa",
+            Status = ComplaintStatus.New,
+            CreatedAt = DateTime.UtcNow.AddDays(-1)
+        };
+        db.Complaints.AddRange(legacyDup1, legacyDup2);
+        await db.SaveChangesAsync();
+
+        var legacyRequested = await commerceSvc.GetRefundList(museum1.Id, null, null, "requested", 1, 20, staffId, true);
+        Check(legacyRequested.Items.Any(i => i.OrderId == expiredLegacyOrder.Id && i.ComplaintId == legacyDup2.Id),
+            "Expired legacy refund request still surfaces in requested scope for staff closure.");
+
+        var closedLegacy = await commerceSvc.ProcessRefund(expiredLegacyOrder.Id, staffId, new()
+        {
+            Approved = false,
+            Reason = "Đơn đã quá ngày tham quan, không đủ điều kiện hoàn tiền",
+            ComplaintId = legacyDup2.Id
+        });
+        Check(!closedLegacy.Approved && closedLegacy.RefundedAmount == 0m && closedLegacy.Status == "paid",
+            "Closing ineligible refund request leaves money/order untouched.");
+
+        var dup1Reloaded = await db.Complaints.AsNoTracking().SingleAsync(c => c.Id == legacyDup1.Id);
+        var dup2Reloaded = await db.Complaints.AsNoTracking().SingleAsync(c => c.Id == legacyDup2.Id);
+        var requestedAfterClose = await commerceSvc.GetRefundList(museum1.Id, null, null, "requested", 1, 20, staffId, true);
+        Check(dup1Reloaded.Status == ComplaintStatus.Closed
+            && dup2Reloaded.Status == ComplaintStatus.Closed
+            && requestedAfterClose.Items.All(i => i.OrderId != expiredLegacyOrder.Id),
+            "Closing an order's refund request closes all duplicate open complaints for that order.");
+
         Console.WriteLine("PASS: GuideHistoryService, DashboardService, ComplaintStatusHistory, Staff Refund, E2E 3-way Routing, Submission-Date Policy & Wallet Credit checks.");
     }
 }

@@ -29,7 +29,12 @@ public partial class CommerceService(ApplicationDbContext db,
         p.Currency, p.Seats, p.ValidityHours, ResourceIds(p.ResourceIdsJson), p.IsActive);
     private static OrderResponse Map(PurchaseOrder o) => new(o.Id, o.MuseumId, o.ProductName, o.ProductKind,
         o.Amount, o.Currency, o.Seats, o.ValidityHours, o.VisitDate, ResourceIds(o.ResourceIdsJson), o.BuyerName,
-        JsonSerializer.Deserialize<Dictionary<string, string>>(o.BuyerDetailsJson)!, o.Status, o.CreatedAt, o.PaidAt, o.ExpiresAt);
+        JsonSerializer.Deserialize<Dictionary<string, string>>(o.BuyerDetailsJson)!, o.Status, o.CreatedAt, o.PaidAt, o.ExpiresAt)
+    {
+        RefundedAmount = o.RefundedAmount,
+        CancelledAt = o.CancelledAt,
+        DigitalCancelledAt = o.DigitalCancelledAt
+    };
     private async Task<PurchaseOrder> LockOrder(Guid id) => await db.PurchaseOrders
         .FromSqlInterpolated($"SELECT * FROM purchase_orders WHERE \"Id\" = {id} FOR UPDATE")
         .SingleOrDefaultAsync() ?? throw new CommerceException("Không tìm thấy đơn hàng.", 404);
