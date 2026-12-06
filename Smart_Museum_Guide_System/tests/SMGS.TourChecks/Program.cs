@@ -238,7 +238,91 @@ Check(
     !string.IsNullOrWhiteSpace(fbNoMatch.FallbackExplanation),
     "TC-018: NO_INTEREST_MATCH fallback suggests the most popular fitting tour with explanation");
 
-Console.WriteLine("WF-02 unit & authorization checks passed (TC-014..TC-018, TC-024..TC-026).");
+// TC-028 (Unit/InMemory): Kiểm chứng quy tắc tự động hủy lượt tham quan bỏ dở theo chu kỳ 1 ngày (24h / hết hạn MuseumPass).
+{
+    var memOpts = new DbContextOptionsBuilder<ApplicationDbContext>()
+        .UseInMemoryDatabase("smgs_stale_visit_unit_" + Guid.NewGuid().ToString("N"))
+        .Options;
+    await using var memDb = new ApplicationDbContext(memOpts);
+    var baseUtc = new DateTime(2026, 12, 6, 8, 0, 0, DateTimeKind.Utc);
+    var userFresh = Guid.NewGuid();
+    var userRecentScan = Guid.NewGuid();
+    var userPassExpired = Guid.NewGuid();
+    var userIdle25h = Guid.NewGuid();
+
+    memDb.CommerceProducts.Add(new CommerceProduct
+    {
+        Id = 1,
+        MuseumId = 100,
+        Name = "Gói 1 ngày",
+        Kind = "digital",
+        Price = 50000m,
+        Currency = "VND",
+        Seats = 1,
+        ValidityHours = 24,
+        ResourceIdsJson = "[1]",
+        IsActive = true
+    });
+
+    var tz = TimeZoneInfo.FindSystemTimeZoneById(
+        OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Ho_Chi_Minh");
+    var todayLocal = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(baseUtc, tz));
+
+    // User 1: vừa bắt đầu 2h trước, gói 1 ngày còn hạn -> giữ nguyên InProgress
+    var orderFresh = new PurchaseOrder
+    {
+        Id = Guid.NewGuid(), MuseumId = 100, ProductId = 1, BuyerId = userFresh,
+        ProductName = "Gói 1 ngày", ProductKind = "digital", Amount = 50000m, Currency = "VND",
+        Seats = 1, ValidityHours = 24, VisitDate = todayLocal, ResourceIdsJson = "[1]",
+        BuyerName = "A", BuyerDetailsJson = "{}", Status = "paid",
+        CreatedAt = baseUtc.AddHours(-2), PaidAt = baseUtc.AddHours(-2), ExpiresAt = baseUtc.AddHours(22)
+    };
+    memDb.PurchaseOrders.Add(orderFresh);
+    memDb.MuseumPasses.Add(new MuseumPass
+    {
+        Id = Guid.NewGuid(), OrderId = orderFresh.Id, UserId = userFresh,
+        ClaimedAt = baseUtc.AddHours(-2), RevokedAt = baseUtc.AddHours(22)
+    });
+    var visitFresh = new Visit { Id = 1, VisitorId = userFresh, MuseumId = 100, TourId = 10, StartedAt = baseUtc.AddHours(-2), Status = VisitStatus.InProgress };
+
+    // User 2: ở bảo tàng miễn phí, bắt đầu 25h trước nhưng vừa quét QR 1h trước -> giữ nguyên InProgress
+    var visitRecentScan = new Visit { Id = 2, VisitorId = userRecentScan, MuseumId = 200, TourId = 20, StartedAt = baseUtc.AddHours(-25), Status = VisitStatus.InProgress };
+    memDb.Set<VisitItem>().Add(new VisitItem { Id = 1, VisitId = 2, ArtifactId = 1, LastVisitedAt = baseUtc.AddHours(-1) });
+
+    // User 3: mới bắt đầu 5h trước (cuối ngày hôm qua) nhưng Gói dịch vụ số 1 ngày đã hết hạn -> tự chuyển Abandoned
+    var orderExpired = new PurchaseOrder
+    {
+        Id = Guid.NewGuid(), MuseumId = 100, ProductId = 1, BuyerId = userPassExpired,
+        ProductName = "Gói 1 ngày", ProductKind = "digital", Amount = 50000m, Currency = "VND",
+        Seats = 1, ValidityHours = 24, VisitDate = todayLocal.AddDays(-1), ResourceIdsJson = "[1]",
+        BuyerName = "B", BuyerDetailsJson = "{}", Status = "paid",
+        CreatedAt = baseUtc.AddHours(-25), PaidAt = baseUtc.AddHours(-25), ExpiresAt = baseUtc.AddHours(-1)
+    };
+    memDb.PurchaseOrders.Add(orderExpired);
+    memDb.MuseumPasses.Add(new MuseumPass
+    {
+        Id = Guid.NewGuid(), OrderId = orderExpired.Id, UserId = userPassExpired,
+        ClaimedAt = baseUtc.AddHours(-25), RevokedAt = baseUtc.AddHours(-1)
+    });
+    var visitPassExpired = new Visit { Id = 3, VisitorId = userPassExpired, MuseumId = 100, TourId = 10, StartedAt = baseUtc.AddHours(-5), Status = VisitStatus.InProgress };
+
+    // User 4: bỏ về quá 24h không tương tác -> tự chuyển Abandoned
+    var visitIdle25h = new Visit { Id = 4, VisitorId = userIdle25h, MuseumId = 200, TourId = 20, StartedAt = baseUtc.AddHours(-25), Status = VisitStatus.InProgress };
+
+    memDb.Visits.AddRange(visitFresh, visitRecentScan, visitPassExpired, visitIdle25h);
+    await memDb.SaveChangesAsync();
+
+    var expiredTotal = await VisitProgressService.ExpireStaleVisitsAsync(memDb, baseUtc, staleTimeoutHours: 24);
+    Check(expiredTotal == 2, "TC-028: Exactly the 2 stale visits (pass-expired & >24h idle) are auto-abandoned");
+    Check((await memDb.Visits.FindAsync(1))!.Status == VisitStatus.InProgress, "TC-028: Active visit with valid 1-day pass stays InProgress");
+    Check((await memDb.Visits.FindAsync(2))!.Status == VisitStatus.InProgress, "TC-028: Active visit with recent QR scan stays InProgress");
+    Check((await memDb.Visits.FindAsync(3))!.Status == VisitStatus.Abandoned && (await memDb.Visits.FindAsync(3))!.CompletedAt == baseUtc,
+        "TC-028: Guided visit whose 1-day MuseumPass expired is automatically marked Abandoned");
+    Check((await memDb.Visits.FindAsync(4))!.Status == VisitStatus.Abandoned && (await memDb.Visits.FindAsync(4))!.CompletedAt == baseUtc,
+        "TC-028: Forgotten visit idle > 24h is automatically marked Abandoned");
+}
+
+Console.WriteLine("WF-02 unit & authorization checks passed (TC-014..TC-018, TC-024..TC-028).");
 
 if (!args.Contains("--database"))
 {
@@ -622,7 +706,35 @@ try
         new StartVisitRequestDto { MuseumId = museum.Id, TourId = createdTour.Id }));
     Check(entitledVisit.TourVersionId == v4.Id, "TC-027: Visitor with active digital MuseumPass can start guided tour");
 
-    Console.WriteLine("WF-02 database & E2E checks passed (all TC-014..TC-027 verified against PostgreSQL).");
+    // -------------------------------------------------------------------------
+    // TC-028: Khách đang đi tour mà bỏ về không bấm hủy:
+    // - Khi gói 1 ngày còn hạn (< 24h), Curator vẫn bị chặn 409 chưa được xóa tour.
+    // - Khi hết hạn 1 ngày (> 24h / hết hạn gói), hệ thống tự đóng lượt bỏ dở sang Abandoned,
+    //   số khách đang đi về 0 và Curator gỡ hành trình thành công.
+    // -------------------------------------------------------------------------
+    await Reject(
+        async () => await Run(async db => { await Tours(db).DeleteAsync(createdTour.Id, curator, admin: false, curator: true); return true; }),
+        409,
+        "TC-028: Active visit within 1-day validity still protects tour from deletion");
+
+    clock.Now = clock.Now.AddHours(25);
+
+    var queueAfterExpiry = await Run(db => Tours(db).ListReviewQueueAsync(museum.Id, null, curator, false, 1, 20));
+    Check(
+        queueAfterExpiry.Where(q => q.TourId == createdTour.Id).All(q => q.ActiveVisitorCount == 0),
+        "TC-028: Stale InProgress visits auto-expire after 1 day so ActiveVisitorCount drops to 0");
+
+    var expiredVisitRow = await Run(db => db.Visits.AsNoTracking().SingleAsync(v => v.Id == entitledVisit.Id));
+    Check(
+        expiredVisitRow.Status == VisitStatus.Abandoned && expiredVisitRow.CompletedAt is not null,
+        "TC-028: Forgotten InProgress visit is automatically marked Abandoned with CompletedAt");
+
+    await Run(async db => { await Tours(db).DeleteAsync(createdTour.Id, curator, admin: false, curator: true); return true; });
+    Check(
+        !await Run(db => db.Tours.AnyAsync(t => t.Id == createdTour.Id)),
+        "TC-028: Curator can remove tour once abandoned stale visits have expired");
+
+    Console.WriteLine("WF-02 database & E2E checks passed (all TC-014..TC-028 verified against PostgreSQL).");
 }
 finally
 {
