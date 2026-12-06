@@ -17,19 +17,26 @@ public class RecognitionService(ApplicationDbContext db, IVisitProgressService p
             .Where(h => h.UserId == user && h.IsSuccess && (h.Method == "qr" || h.Method == "image") && h.ArtifactId != null)
             .GroupBy(h => h.ArtifactId)
             .Select(g => new { ArtifactId = g.Key, FirstDiscoveredAt = g.Min(h => h.RecognizedAt) });
+        var english = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en";
         var collection = from discovery in discoveries
                          join artifact in db.Artifacts.AsNoTracking() on discovery.ArtifactId equals artifact.Id
-                         select new { Artifact = artifact, discovery.FirstDiscoveredAt };
+                         select new {
+                             Artifact = artifact, discovery.FirstDiscoveredAt,
+                             Name = english ? artifact.Translations.Where(t => t.LanguageCode == "en")
+                                 .Select(t => t.Name).FirstOrDefault() ?? artifact.Name : artifact.Name,
+                             MuseumName = english ? artifact.Museum!.Translations.Where(t => t.LanguageCode == "en")
+                                 .Select(t => t.Name).FirstOrDefault() ?? artifact.Museum.Name : artifact.Museum!.Name
+                         };
         var totalCollected = await collection.CountAsync();
-        var museumRows = await collection.Select(x => new { Id = x.Artifact.MuseumId, x.Artifact.Museum!.Name })
+        var museumRows = await collection.Select(x => new { Id = x.Artifact.MuseumId, Name = x.MuseumName })
             .Distinct().OrderBy(m => m.Name).ThenBy(m => m.Id).ToListAsync();
         var museums = museumRows.Select(m => new CollectionMuseum(m.Id, m.Name)).ToList();
         if (museumId.HasValue) collection = collection.Where(x => x.Artifact.MuseumId == museumId.Value);
         var totalCount = await collection.CountAsync();
         var rows = await collection.OrderByDescending(x => x.FirstDiscoveredAt).ThenBy(x => x.Artifact.Id)
             .Skip(skip).Take(take).Select(x => new {
-                x.Artifact.Id, x.Artifact.Name, x.Artifact.MuseumId, MuseumName = x.Artifact.Museum!.Name,
-                Available = x.Artifact.IsActive && x.Artifact.Museum.IsActive, x.FirstDiscoveredAt,
+                x.Artifact.Id, x.Name, x.Artifact.MuseumId, x.MuseumName,
+                Available = x.Artifact.IsActive && x.Artifact.Museum!.IsActive, x.FirstDiscoveredAt,
                 ImageId = x.Artifact.MediaItems.Where(m => m.MediaType == "image")
                     .OrderBy(m => m.SortOrder).ThenBy(m => m.Id).Select(m => (int?)m.Id).FirstOrDefault()
             }).ToListAsync();

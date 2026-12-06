@@ -24,6 +24,20 @@ internal static class CollectionChecks
         db.Add(new RecognitionHistory { UserId = other.Id, ArtifactId = a.Id, IsSuccess = false, RequestId = Guid.NewGuid() });
         await db.SaveChangesAsync();
         var collection = await service(db).GetCollectionAsync(user.Id, null, 1, 4);
+        db.AddRange(new ArtifactTranslation { ArtifactId = a.Id, LanguageCode = "en", Name = "English artifact" },
+            new MuseumTranslation { MuseumId = museum.Id, LanguageCode = "en", Name = "English museum" });
+        await db.SaveChangesAsync();
+        var originalCulture = System.Globalization.CultureInfo.CurrentUICulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = new("en");
+            var translated = await service(db).GetCollectionAsync(user.Id, null, 1, 4);
+            if (translated.Items.Single(x => x.ArtifactId == a.Id).Name != "English artifact" ||
+                translated.Items.Single(x => x.ArtifactId == b.Id).Name != b.Name ||
+                translated.Museums.Single().Name != "English museum" || translated.Items.Any(x => x.MuseumName != "English museum"))
+                throw new Exception("Collection names must use the requested language and fall back per artifact.");
+        }
+        finally { System.Globalization.CultureInfo.CurrentUICulture = originalCulture; }
         if (collection.TotalCollected != 2 || collection.Items.Count != 2 || collection.Museums.Count != 1)
             throw new Exception("Collection must deduplicate historical scans.");
         if (collection.Items.Single(x => x.ArtifactId == b.Id).Available)
