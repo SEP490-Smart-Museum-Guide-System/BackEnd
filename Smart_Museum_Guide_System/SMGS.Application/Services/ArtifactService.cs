@@ -125,7 +125,14 @@ public class ArtifactService(
         return ResponseDto<ArtifactResponseDto>.Success(MapToDto(artifact), "Cập nhật hiện vật thành công.");
     }
 
-    public Task<ResponseDto<object>> DeleteAsync(int id) => SetActiveAsync(id, false);
+    public async Task<ResponseDto<object>> DeleteAsync(int id) =>
+        (await artifactRepo.DeleteHiddenAsync(id)) switch
+        {
+            ArtifactDeletionResult.Deleted => ResponseDto<object>.Success(null!, "Đã xóa hiện vật."),
+            ArtifactDeletionResult.Active => ResponseDto<object>.Fail("Hãy ẩn hiện vật trước khi xóa.", 409),
+            ArtifactDeletionResult.InUse => ResponseDto<object>.Fail("Hiện vật đang được tham chiếu và chưa thể xóa.", 409),
+            _ => ResponseDto<object>.Fail("Không tìm thấy hiện vật.", 404)
+        };
 
     public async Task<ResponseDto<object>> SetActiveAsync(int id, bool active)
     {

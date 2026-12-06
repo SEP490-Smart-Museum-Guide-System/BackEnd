@@ -120,10 +120,11 @@ public class ArtifactsController(
     }
 
     /// <summary>
-    /// Vô hiệu hóa hiện vật — soft delete (chỉ Admin hoặc Museum Staff).
+    /// Xóa vĩnh viễn hiện vật đã ẩn.
     /// </summary>
-    [Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
+    [Authorize(Roles = RoleNames.Admin)]
     [HttpDelete("{id:int}")]
+    [ProducesResponseType(typeof(ResponseDto<object>), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ResponseDto<object>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ResponseDto<object>), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Delete(int id)

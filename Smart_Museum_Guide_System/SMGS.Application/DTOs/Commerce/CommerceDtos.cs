@@ -44,7 +44,8 @@ public class ConfirmPaymentRequest
 
 public class RedeemKeyRequest
 {
-    [Required, StringLength(64, MinimumLength = 64)] public string Key { get; set; } = "";
+    [Required, RegularExpression(@"^(?:[A-Za-z0-9]{10}|[A-F0-9]{64})$")]
+    public string Key { get; set; } = "";
 }
 
 public record ProductResponse(int Id, int MuseumId, string Name, string Kind, decimal Price,

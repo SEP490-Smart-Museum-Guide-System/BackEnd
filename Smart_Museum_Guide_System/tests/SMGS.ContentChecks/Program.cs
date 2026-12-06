@@ -214,6 +214,7 @@ sealed class Artifacts : IArtifactRepository
     public Task<bool> ExistsByQrCodeAsync(string qr, int? excludeId = null) => throw new NotSupportedException();
     public Task<(Artifact? Created, string? Error)> CreateAsync(Artifact artifact, IReadOnlyCollection<int> topicIds) => throw new NotSupportedException();
     public Task<bool> UpdateAsync(Artifact artifact, bool checkCode = false) => throw new NotSupportedException();
+    public Task<ArtifactDeletionResult> DeleteHiddenAsync(int id) => throw new NotSupportedException();
 }
 sealed class ContentNotificationSpy : INotificationPublisher
 {

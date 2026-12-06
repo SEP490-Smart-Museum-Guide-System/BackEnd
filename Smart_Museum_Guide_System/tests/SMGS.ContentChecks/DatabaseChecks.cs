@@ -127,7 +127,12 @@ internal static class DatabaseChecks
             Check(invalidTopic.StatusCode == 400 && !await db.Artifacts.AnyAsync(a => a.Name == "Invalid topic"),
                 "A topic from another museum must prevent creation.");
 
-            await artifactService.DeleteAsync(first.Data!.Id);
+            var deleteId = first.Data!.Id;
+            Check((await artifactService.DeleteAsync(deleteId)).StatusCode == 409, "Visible artifact must survive deletion.");
+            await artifactService.SetActiveAsync(deleteId, false);
+            await artifactService.SetActiveAsync(deleteId, true);
+            Check((await artifactService.DeleteAsync(deleteId)).StatusCode == 409, "Restored artifact must survive deletion.");
+            await artifactService.SetActiveAsync(deleteId, false);
             async Task<string?> CreateConcurrentArtifact()
             {
                 await using var concurrentDb = Open();
@@ -141,6 +146,9 @@ internal static class DatabaseChecks
             var codes = await Task.WhenAll(CreateConcurrentArtifact(), CreateConcurrentArtifact());
             Check(codes.Order().SequenceEqual(["HV002", "HV003"]),
                 "Concurrent creates must get distinct codes and count inactive artifacts.");
+            Check((await artifactService.DeleteAsync(deleteId)).StatusCode == 200 && !await db.Artifacts.AnyAsync(a => a.Id == deleteId),
+                "Hidden artifact must be permanently deleted.");
+            Check((await artifactService.DeleteAsync(deleteId)).StatusCode == 404, "Deleted artifact must no longer exist.");
 
             // =========================================================================
             // 1. TEST CD-01: Quản trị tài khoản và phân quyền

@@ -32,6 +32,9 @@ Check(!Valid(new ProductRequest { Name = "Test", Price = -1, ResourceIds = [1] }
 Check(!Valid(new ProductRequest { Name = "Test", Price = 10, Seats = 0, ResourceIds = [1] }), "Reject zero seats.");
 Check(!Valid(new ProductRequest { Name = "Test", Price = 10, Kind = "subscription", ResourceIds = [1] }), "Reject subscription product kind.");
 Check(!Valid(new RedeemKeyRequest { Key = "guess" }), "Reject short keys.");
+Check(Valid(new RedeemKeyRequest { Key = "Ab3Cd4Ef5G" }), "Accept ten-character group keys.");
+Check(Valid(new RedeemKeyRequest { Key = new string('A', 64) }), "Accept previously issued hex group keys.");
+Check(!Valid(new RedeemKeyRequest { Key = "Ab3Cd4Ef5G0" }), "Reject unexpected group key lengths.");
 foreach (var name in new[] { nameof(CommerceController.ConfirmPayment), nameof(CommerceController.CreateResource),
     nameof(CommerceController.UpdateResource), nameof(CommerceController.CreateProduct), nameof(CommerceController.UpdateProduct),
     nameof(CommerceController.Revenue), nameof(CommerceController.RevenueOrders), nameof(CommerceController.VisitReport),

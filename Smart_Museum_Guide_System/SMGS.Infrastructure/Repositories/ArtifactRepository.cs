@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using SMGS.Domain.Entities;
 using SMGS.Domain.Interfaces;
 using SMGS.Infrastructure.Data;
@@ -170,6 +171,21 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
         if (transaction is not null)
             await transaction.CommitAsync();
         return true;
+    }
+
+    public async Task<ArtifactDeletionResult> DeleteHiddenAsync(int id)
+    {
+        try
+        {
+            var deleted = await db.Artifacts.Where(a => a.Id == id && !a.IsActive).ExecuteDeleteAsync();
+            if (deleted > 0) return ArtifactDeletionResult.Deleted;
+            return await db.Artifacts.AnyAsync(a => a.Id == id)
+                ? ArtifactDeletionResult.Active : ArtifactDeletionResult.NotFound;
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            return ArtifactDeletionResult.InUse;
+        }
     }
 
     private Task<Museum?> LockMuseumAsync(int id) => db.Museums
