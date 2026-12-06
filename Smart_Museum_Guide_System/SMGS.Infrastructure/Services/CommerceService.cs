@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -646,7 +646,7 @@ public partial class CommerceService(ApplicationDbContext db,
     {
         var a = await db.Artifacts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == artifactId && a.IsActive);
         if (a == null) return false;
-        var r = await db.CommerceResources.AsNoTracking().SingleOrDefaultAsync(r => r.ArtifactId == artifactId);
+        var r = await db.CommerceResources.AsNoTracking().OrderBy(r => r.Id).FirstOrDefaultAsync(r => r.ArtifactId == artifactId);
         if (r == null) return a.AccessLevel == "free";
         return (await Access(r.Id, user)).Allowed;
     }
@@ -656,8 +656,10 @@ public partial class CommerceService(ApplicationDbContext db,
         var artifact = await db.Artifacts.AsNoTracking()
             .SingleOrDefaultAsync(a => a.Id == artifactId && a.IsActive);
         if (artifact is null) return false;
+        // Free artifacts: full content (info, images, audio, 3D) for everyone, no package needed.
+        if (string.Equals(artifact.AccessLevel, "free", StringComparison.OrdinalIgnoreCase)) return true;
         var resource = await db.CommerceResources.AsNoTracking()
-            .SingleOrDefaultAsync(r => r.ArtifactId == artifactId);
+            .OrderBy(r => r.Id).FirstOrDefaultAsync(r => r.ArtifactId == artifactId);
         if (resource is null) return artifact.AccessLevel == "free";
         return (await Access(resource.Id, user)).Allowed;
     }
