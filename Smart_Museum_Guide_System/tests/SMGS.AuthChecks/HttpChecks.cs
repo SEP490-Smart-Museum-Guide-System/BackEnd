@@ -117,11 +117,12 @@ internal static class HttpChecks
             var nextAdminLogin = await http.PostAsJsonAsync("/api/auth/login", new { email = staff.Email, password = " TestPass1 " });
             Check(nextAdminLogin.IsSuccessStatusCode, "Second admin login failed.");
             var nextAdmin = (await nextAdminLogin.Content.ReadFromJsonAsync<ResponseDto<TokenResponseDto>>())!.Data!;
-            using (var staleRequest = new HttpRequestMessage(HttpMethod.Get, "/api/admin/audit-events"))
+            Check(admin.AccessToken != nextAdmin.AccessToken, "Admin devices must receive distinct tokens.");
+            using (var firstDevice = new HttpRequestMessage(HttpMethod.Get, "/api/admin/audit-events"))
             {
-                staleRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin.AccessToken);
-                using var staleResponse = await http.SendAsync(staleRequest);
-                Check(staleResponse.StatusCode == HttpStatusCode.Unauthorized, "Previous session must receive 401.");
+                firstDevice.Headers.Authorization = new AuthenticationHeaderValue("Bearer", admin.AccessToken);
+                using var response = await http.SendAsync(firstDevice);
+                Check(response.IsSuccessStatusCode, "A second admin login must keep the first device signed in.");
             }
             using var auditRequest = new HttpRequestMessage(HttpMethod.Get, "/api/admin/audit-events?category=security&action=login");
             auditRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", nextAdmin.AccessToken);
@@ -135,8 +136,7 @@ internal static class HttpChecks
             Check(anonymousChange.StatusCode == HttpStatusCode.Unauthorized, "Anonymous callers must not request password changes.");
             var visitor = (await users.FindByEmailAsync(request.email))!;
             var sessions = scope.ServiceProvider.GetRequiredService<IUserRepository>();
-            var oldSession = Guid.NewGuid();
-            await sessions.SetActiveSessionAsync(visitor.Id, oldSession);
+            var oldSession = await sessions.StartSessionAsync(visitor.Id, replaceExisting: true);
             Check(!await sessions.IsActiveSessionAsync(visitor.Id, oldSession, default),
                 "An old session let an unverified visitor through.");
             var codes = scope.ServiceProvider.GetRequiredService<AccountCodes>();
@@ -160,6 +160,17 @@ internal static class HttpChecks
             var visitorJwt = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(authenticated.AccessToken);
             Check(visitorJwt.ValidTo - visitorJwt.ValidFrom == TimeSpan.FromDays(1), "Login JWT must last one day.");
 
+            using var secondLogin = await http.PostAsJsonAsync("/api/auth/login", new { request.email, request.password });
+            Check(secondLogin.IsSuccessStatusCode, "Second visitor login failed.");
+            var secondVisitor = (await secondLogin.Content.ReadFromJsonAsync<ResponseDto<TokenResponseDto>>())!.Data!;
+            using var firstVisitorDevice = new HttpRequestMessage(HttpMethod.Post, "/api/auth/change-password")
+            {
+                Content = JsonContent.Create(new { currentPassword = request.password })
+            };
+            firstVisitorDevice.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authenticated.AccessToken);
+            using var firstVisitorResponse = await http.SendAsync(firstVisitorDevice);
+            Check(firstVisitorResponse.StatusCode == HttpStatusCode.Unauthorized, "Previous visitor device must receive 401.");
+
             var changeCode = (await codes.IssueAsync(visitor, "change-password", default))!;
             using var wrongPurpose = await http.PostAsJsonAsync("/api/auth/reset-password",
                 new { request.email, code = changeCode, newPassword = "Different123" });
@@ -168,7 +179,7 @@ internal static class HttpChecks
             {
                 Content = JsonContent.Create(new { code = changeCode, newPassword = "Different123" })
             };
-            changeRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authenticated.AccessToken);
+            changeRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secondVisitor.AccessToken);
             using var changed = await http.SendAsync(changeRequest);
             Check(changed.IsSuccessStatusCode, "Valid password-change code rejected.");
             Check(!await db.Set<IdentityUserToken<Guid>>().AnyAsync(row => row.UserId == visitor.Id && row.Name == "ActiveSession"),

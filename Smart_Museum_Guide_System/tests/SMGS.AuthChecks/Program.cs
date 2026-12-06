@@ -59,9 +59,10 @@ var jwt = handler.ReadJwtToken(data.AccessToken);
 Check(jwt.ValidTo - jwt.ValidFrom == TimeSpan.FromDays(1), "Token must last one day.");
 var second = await service.LoginAsync(request);
 Check(second.Data!.AccessToken != data.AccessToken, "Each login needs a unique JWT ID.");
-Check(!await repo.IsActiveSessionAsync(repo.User.Id, Guid.Parse(jwt.Id), default),
+Check(!await ActiveSession.IsCurrentAsync(principal, repo, default),
     "A second login must invalidate the first session.");
-Check(await repo.IsActiveSessionAsync(repo.User.Id, Guid.Parse(handler.ReadJwtToken(second.Data.AccessToken).Id), default),
+var secondPrincipal = handler.ValidateToken(second.Data.AccessToken, settings.CreateValidationParameters(), out _);
+Check(await ActiveSession.IsCurrentAsync(secondPrincipal, repo, default),
     "The latest login must be the active session.");
 
 var registrationRepo = new TestUserRepository { Exists = false };
@@ -186,10 +187,10 @@ sealed class TestUserRepository : IUserRepository
     }
     private Guid activeSession;
 
-    public Task SetActiveSessionAsync(Guid userId, Guid sessionId)
+    public Task<Guid> StartSessionAsync(Guid userId, bool replaceExisting)
     {
-        activeSession = sessionId;
-        return Task.CompletedTask;
+        if (replaceExisting || activeSession == Guid.Empty) activeSession = Guid.NewGuid();
+        return Task.FromResult(activeSession);
     }
 
     public Task<bool> IsActiveSessionAsync(Guid userId, Guid sessionId, CancellationToken ct) =>

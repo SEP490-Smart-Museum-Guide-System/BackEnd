@@ -19,9 +19,11 @@ public class TokenService(IOptions<JwtSettings> options) : ITokenService
         {
             new(JwtRegisteredClaimNames.Sub, userId.ToString()),
             new(JwtRegisteredClaimNames.Email, email),
-            new(JwtRegisteredClaimNames.Jti, (sessionId ?? Guid.NewGuid()).ToString()),
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             new("fullName", fullName)
         };
+        if (sessionId.HasValue)
+            claims.Add(new Claim(ActiveSession.ClaimName, sessionId.Value.ToString()));
         claims.AddRange(roles.Select(role => new Claim(ClaimTypes.Role, role)));
 
         var token = new JwtSecurityToken(settings.Issuer, settings.Audience, claims,

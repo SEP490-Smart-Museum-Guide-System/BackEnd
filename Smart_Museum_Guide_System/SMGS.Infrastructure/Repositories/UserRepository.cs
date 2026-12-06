@@ -55,13 +55,18 @@ public class UserRepository(UserManager<ApplicationUser> userManager,
     private const string SessionProvider = "SMGS";
     private const string SessionName = "ActiveSession";
 
-    public Task SetActiveSessionAsync(Guid userId, Guid sessionId) =>
-        db.Database.ExecuteSqlInterpolatedAsync($"""
+    public async Task<Guid> StartSessionAsync(Guid userId, bool replaceExisting)
+    {
+        var sessionId = Guid.NewGuid();
+        var sessions = await db.Database.SqlQuery<Guid>($"""
             INSERT INTO "UserTokens" ("UserId", "LoginProvider", "Name", "Value")
             VALUES ({userId}, {SessionProvider}, {SessionName}, {sessionId.ToString()})
             ON CONFLICT ("UserId", "LoginProvider", "Name")
-            DO UPDATE SET "Value" = EXCLUDED."Value"
-            """);
+            DO UPDATE SET "Value" = CASE WHEN {replaceExisting} THEN EXCLUDED."Value" ELSE "UserTokens"."Value" END
+            RETURNING "Value"::uuid AS "Value"
+            """).ToListAsync();
+        return sessions.Single();
+    }
 
     public Task<bool> IsActiveSessionAsync(Guid userId, Guid sessionId, CancellationToken ct)
     {
