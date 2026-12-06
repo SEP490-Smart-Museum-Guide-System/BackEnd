@@ -2,21 +2,31 @@ using Microsoft.EntityFrameworkCore;
 using SMGS.Domain.Entities;
 using SMGS.Domain.Interfaces;
 using SMGS.Infrastructure.Data;
+using SMGS.Infrastructure.Services;
 
 namespace SMGS.Infrastructure.Repositories;
 
-public class VisitRepository(ApplicationDbContext db) : IVisitRepository
+public class VisitRepository(ApplicationDbContext db, TimeProvider? clock = null) : IVisitRepository
 {
+    private DateTime UtcNow => (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
     public async Task<Visit?> GetByIdAsync(int id) =>
         await db.Visits.Include(v => v.Feedback).FirstOrDefaultAsync(v => v.Id == id);
 
-    public async Task<Visit?> GetActiveVisitAsync(Guid visitorId, int museumId) =>
-        await db.Visits.FirstOrDefaultAsync(v =>
+    public async Task<Visit?> GetActiveVisitAsync(Guid visitorId, int museumId)
+    {
+        await VisitProgressService.ExpireStaleVisitsAsync(db, UtcNow, visitorId: visitorId, museumId: museumId);
+        return await db.Visits.FirstOrDefaultAsync(v =>
             v.VisitorId == visitorId && v.MuseumId == museumId && v.Status == VisitStatus.InProgress);
+    }
 
     public async Task<(IList<Visit> Items, int TotalCount)> GetPagedAsync(
         Guid? visitorId, int? museumId, string? status, int page, int pageSize)
     {
+        if (visitorId.HasValue || museumId.HasValue || string.Equals(status, VisitStatus.InProgress, StringComparison.OrdinalIgnoreCase))
+        {
+            await VisitProgressService.ExpireStaleVisitsAsync(db, UtcNow, visitorId: visitorId, museumId: museumId);
+        }
         var query = db.Visits.Include(v => v.Feedback).AsNoTracking().AsQueryable();
 
         if (visitorId.HasValue) query = query.Where(v => v.VisitorId == visitorId.Value);

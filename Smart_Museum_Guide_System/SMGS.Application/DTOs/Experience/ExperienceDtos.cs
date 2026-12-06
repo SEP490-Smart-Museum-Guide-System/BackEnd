@@ -157,5 +157,6 @@ public class ExperienceOptions
 {
     [Range(0, 10000)] public int ScanPoints { get; set; } = 5;
     [Range(0, 10000)] public int CorrectAnswerPoints { get; set; } = 10;
+    [Range(1, 168)] public int StaleVisitTimeoutHours { get; set; } = 24;
     public string TimeZoneId { get; set; } = "Asia/Ho_Chi_Minh";
 }

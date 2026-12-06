@@ -214,6 +214,7 @@ public class TourService(
             throw new ExperienceException("Hành trình này đã được Giám tuyển phê duyệt công bố. Chỉ Giám tuyển mới có quyền gỡ bỏ hành trình đã xuất bản.", 403);
         }
 
+        await VisitProgressService.ExpireStaleVisitsAsync(db, UtcNow, tourId: id);
         var activeVisitors = await db.Visits.CountAsync(v => v.TourId == id && v.Status == VisitStatus.InProgress);
         if (activeVisitors > 0)
         {
@@ -405,6 +406,7 @@ public class TourService(
 
             if (managedList.Count > 0)
             {
+                await VisitProgressService.ExpireStaleVisitsAsync(db, now, museumId: museumId);
                 var tourIds = managedList.Select(t => t.Id).ToArray();
                 var visitStats = await db.Visits
                     .AsNoTracking()
@@ -1456,6 +1458,14 @@ public class TourService(
                 .ToDictionaryAsync(a => a.Id);
 
         var tourIds = versions.Select(v => v.TourId).Distinct().ToArray();
+        if (tourIds.Length > 0)
+        {
+            var distinctMuseums = tourMeta.Values.Select(m => m.MuseumId).Where(id => id > 0).Distinct().ToArray();
+            foreach (var mid in distinctMuseums)
+            {
+                await VisitProgressService.ExpireStaleVisitsAsync(db, UtcNow, museumId: mid);
+            }
+        }
         var visitStats = tourIds.Length == 0
             ? []
             : await db.Visits

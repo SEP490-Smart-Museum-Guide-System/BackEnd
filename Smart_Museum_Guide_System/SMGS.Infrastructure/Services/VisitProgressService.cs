@@ -16,6 +16,92 @@ namespace SMGS.Infrastructure.Services;
 /// </summary>
 public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, IGamificationService rewards, IPersonalizedTourService? personal = null) : IVisitProgressService
 {
+    public const int DefaultStaleVisitTimeoutHours = 24;
+
+    /// <summary>
+    /// Tự động chuyển các lượt tham quan đang InProgress nhưng bị khách bỏ dở (quá hạn 1 ngày không quét QR
+    /// hoặc Gói dịch vụ số 1 ngày tại bảo tàng đã hết hạn) sang trạng thái Abandoned.
+    /// </summary>
+    public static async Task<int> ExpireStaleVisitsAsync(
+        ApplicationDbContext db,
+        DateTime utcNow,
+        int staleTimeoutHours = DefaultStaleVisitTimeoutHours,
+        Guid? visitorId = null,
+        int? museumId = null,
+        int? tourId = null,
+        CancellationToken ct = default)
+    {
+        var timeoutHours = staleTimeoutHours > 0 ? staleTimeoutHours : DefaultStaleVisitTimeoutHours;
+        var cutoffUtc = utcNow.AddHours(-timeoutHours);
+
+        var query = db.Visits.Where(v => v.Status == VisitStatus.InProgress);
+        if (visitorId.HasValue) query = query.Where(v => v.VisitorId == visitorId.Value);
+        if (museumId.HasValue) query = query.Where(v => v.MuseumId == museumId.Value);
+        if (tourId.HasValue) query = query.Where(v => v.TourId == tourId.Value);
+
+        var activeVisits = await query.ToListAsync(ct);
+        if (activeVisits.Count == 0) return 0;
+
+        var visitIds = activeVisits.Select(v => v.Id).ToArray();
+        var lastItemTimes = await db.Set<VisitItem>()
+            .AsNoTracking()
+            .Where(vi => visitIds.Contains(vi.VisitId))
+            .GroupBy(vi => vi.VisitId)
+            .Select(g => new { VisitId = g.Key, LastAt = g.Max(vi => vi.LastVisitedAt) })
+            .ToDictionaryAsync(x => x.VisitId, x => x.LastAt, ct);
+
+        var museumIds = activeVisits.Select(v => v.MuseumId).Distinct().ToArray();
+        var paidMuseumIds = (await db.CommerceProducts
+            .AsNoTracking()
+            .Where(p => museumIds.Contains(p.MuseumId) && p.Kind == "digital" && p.IsActive)
+            .Select(p => p.MuseumId)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet();
+
+        var expiredCount = 0;
+        foreach (var v in activeVisits)
+        {
+            var lastActivity = lastItemTimes.TryGetValue(v.Id, out var lastScan) && lastScan > v.StartedAt
+                ? lastScan
+                : v.StartedAt;
+
+            var isIdleExpired = lastActivity <= cutoffUtc;
+            var isPassExpired = false;
+
+            if (!isIdleExpired
+                && (v.TourId.HasValue || v.PersonalizedTourId.HasValue)
+                && paidMuseumIds.Contains(v.MuseumId))
+            {
+                var hasAnyPassRecord = await (
+                    from p in db.MuseumPasses.AsNoTracking()
+                    join o in db.PurchaseOrders.AsNoTracking() on p.OrderId equals o.Id
+                    where p.UserId == v.VisitorId && o.MuseumId == v.MuseumId
+                    select p.Id
+                ).AnyAsync(ct);
+
+                if (hasAnyPassRecord && !await CommerceService.HasActiveDigitalPassAsync(db, v.MuseumId, v.VisitorId, utcNow, ct))
+                {
+                    isPassExpired = true;
+                }
+            }
+
+            if (isIdleExpired || isPassExpired)
+            {
+                v.Status = VisitStatus.Abandoned;
+                v.CompletedAt = utcNow;
+                expiredCount++;
+            }
+        }
+
+        if (expiredCount > 0)
+        {
+            await db.SaveChangesAsync(ct);
+        }
+
+        return expiredCount;
+    }
+
     public async Task<VisitResponseDto> StartVisitAsync(Guid user, StartVisitRequestDto request)
     {
         await using var tx = await db.Database.BeginTransactionAsync();
@@ -29,12 +115,13 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
             throw new ExperienceException("Không tìm thấy bảo tàng.", 404);
         }
 
+        var now = clock.GetUtcNow().UtcDateTime;
+        await ExpireStaleVisitsAsync(db, now, visitorId: user, museumId: request.MuseumId);
+
         if (await db.Visits.AnyAsync(v => v.VisitorId == user && v.MuseumId == request.MuseumId && v.Status == VisitStatus.InProgress))
         {
             throw new ExperienceException("Bạn đang có lượt tham quan tại bảo tàng này.", 409);
         }
-
-        var now = clock.GetUtcNow().UtcDateTime;
         var isGuidedTour = request.TourId is not null
             || request.SavedRouteId is not null
             || request.PersonalizedTourId is not null;
