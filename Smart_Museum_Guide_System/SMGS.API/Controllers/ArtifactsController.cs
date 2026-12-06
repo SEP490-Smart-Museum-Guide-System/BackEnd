@@ -58,7 +58,7 @@ public class ArtifactsController(
         Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
         var bypassEntitlement = User.IsInRole(RoleNames.Admin) || User.IsInRole(RoleNames.Staff)
             || User.IsInRole(RoleNames.MuseumStaff) || User.IsInRole(RoleNames.Curator);
-        var response = await artifactService.GetAllAsync(museumId, galleryId, keyword, isActive, page, pageSize, topicId, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, userId, bypassEntitlement);
+        var response = await artifactService.GetAllAsync(museumId, galleryId, keyword, bypassEntitlement ? isActive : true, page, pageSize, topicId, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, userId, bypassEntitlement);
         return StatusCode(response.StatusCode, response);
     }
 
@@ -75,6 +75,8 @@ public class ArtifactsController(
         var bypassEntitlement = User.IsInRole(RoleNames.Admin) || User.IsInRole(RoleNames.Staff)
             || User.IsInRole(RoleNames.MuseumStaff) || User.IsInRole(RoleNames.Curator);
         var response = await artifactService.GetByIdAsync(id, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, userId, bypassEntitlement);
+        if (!bypassEntitlement && response.Data is { IsActive: false })
+            return NotFound(ResponseDto<ArtifactResponseDto>.Fail("Không tìm thấy hiện vật.", 404));
         return StatusCode(response.StatusCode, response);
     }
 
@@ -129,6 +131,20 @@ public class ArtifactsController(
         await EnsureManagement(id);
         var response = await artifactService.DeleteAsync(id);
         return StatusCode(response.StatusCode, response);
+    }
+
+    [Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff)]
+    [HttpPatch("{id:int}/visibility")]
+    public async Task<IActionResult> SetVisibility(int id, [FromBody] ArtifactVisibilityRequest request)
+    {
+        await EnsureManagement(id);
+        var response = await artifactService.SetActiveAsync(id, request.IsVisible);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    public sealed class ArtifactVisibilityRequest
+    {
+        public required bool IsVisible { get; init; }
     }
 
     // ────────────────────────────────────────────────────────────

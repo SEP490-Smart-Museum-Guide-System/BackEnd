@@ -125,15 +125,17 @@ public class ArtifactService(
         return ResponseDto<ArtifactResponseDto>.Success(MapToDto(artifact), "Cập nhật hiện vật thành công.");
     }
 
-    public async Task<ResponseDto<object>> DeleteAsync(int id)
+    public Task<ResponseDto<object>> DeleteAsync(int id) => SetActiveAsync(id, false);
+
+    public async Task<ResponseDto<object>> SetActiveAsync(int id, bool active)
     {
         var artifact = await artifactRepo.GetByIdAsync(id);
         if (artifact is null)
             return ResponseDto<object>.Fail("Không tìm thấy hiện vật.", 404);
 
-        artifact.IsActive = false;
+        artifact.IsActive = active;
         await artifactRepo.UpdateAsync(artifact);
-        return ResponseDto<object>.Success(null!, "Đã vô hiệu hóa hiện vật thành công.");
+        return ResponseDto<object>.Success(null!, active ? "Đã hiện lại hiện vật." : "Đã ẩn hiện vật.");
     }
 
     public async Task<ResponseDto<byte[]>> GetQrCodeImageAsync(int artifactId, string baseUrl)
