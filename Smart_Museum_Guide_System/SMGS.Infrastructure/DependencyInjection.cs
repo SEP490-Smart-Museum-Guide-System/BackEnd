@@ -119,6 +119,7 @@ public static class DependencyInjection
         services.AddScoped<IDashboardService, DashboardService>();
         services.AddScoped<IStaffAiSource, StaffAiSourceReader>();
         services.AddScoped<IStaffAiService, StaffAiService>();
+        services.AddSingleton<IStaffAiDraftJobService, StaffAiDraftJobService>();
         services.AddOptions<ArtifactSpeechOptions>().Bind(configuration.GetSection(ArtifactSpeechOptions.SectionName));
         services.AddHttpClient<IArtifactSpeech, LocalArtifactSpeech>(client =>
         {

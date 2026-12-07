@@ -193,6 +193,29 @@ public static class NotificationSchemaBootstrapper
         CREATE INDEX IF NOT EXISTS "IX_guide_chat_messages_ArtifactId" ON "guide_chat_messages" ("ArtifactId");
         CREATE INDEX IF NOT EXISTS "IX_guide_chat_messages_UserId_ArtifactId_CreatedAt" ON "guide_chat_messages" ("UserId", "ArtifactId", "CreatedAt");
         CREATE INDEX IF NOT EXISTS "IX_guide_chat_messages_MuseumId_Supported_CreatedAt" ON "guide_chat_messages" ("MuseumId", "Supported", "CreatedAt");
+
+        CREATE TABLE IF NOT EXISTS "staff_ai_draft_jobs" (
+            "Id" uuid PRIMARY KEY,
+            "ArtifactId" integer NOT NULL REFERENCES "artifacts" ("Id") ON DELETE CASCADE,
+            "CreatedByUserId" uuid NOT NULL REFERENCES "Users" ("Id") ON DELETE CASCADE,
+            "Mode" character varying(20) NOT NULL,
+            "LanguageScope" character varying(10) NOT NULL DEFAULT 'both',
+            "RequestedCount" integer NOT NULL DEFAULT 5,
+            "Difficulty" character varying(20) NOT NULL DEFAULT 'medium',
+            "Audience" character varying(20) NOT NULL DEFAULT 'general',
+            "Tone" character varying(20) NOT NULL DEFAULT 'vivid',
+            "SourceText" text NOT NULL DEFAULT '',
+            "Status" character varying(20) NOT NULL DEFAULT 'running',
+            "CurrentStep" integer NOT NULL DEFAULT 1,
+            "ProgressMessage" text NOT NULL DEFAULT '',
+            "ErrorMessage" text NOT NULL DEFAULT '',
+            "ResultJson" text NOT NULL DEFAULT '{}',
+            "CreatedAt" timestamp with time zone NOT NULL,
+            "UpdatedAt" timestamp with time zone NOT NULL,
+            "CompletedAt" timestamp with time zone NULL
+        );
+        CREATE INDEX IF NOT EXISTS "IX_staff_ai_draft_jobs_ArtifactId_CreatedAt"
+            ON "staff_ai_draft_jobs" ("ArtifactId", "CreatedAt" DESC);
         """;
 
     public static async Task EnsureNotificationsTableAsync(IServiceProvider services)

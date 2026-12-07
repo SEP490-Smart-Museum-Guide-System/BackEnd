@@ -16,3 +16,12 @@ public interface IStaffAiModel
 {
     Task<JsonElement> GenerateAsync(StaffAiModelRequest request, CancellationToken cancellationToken = default);
 }
+
+public interface IStaffAiDraftJobService
+{
+    Task<ResponseDto<StaffAiDraftJobDto>> StartAsync(int artifactId, Guid user, bool admin, StartStaffAiDraftJobRequest request, CancellationToken cancellationToken = default);
+    Task<ResponseDto<StaffAiDraftJobDto?>> GetLatestAsync(int artifactId, Guid user, bool admin, string? mode = null, CancellationToken cancellationToken = default);
+    Task<ResponseDto<StaffAiDraftJobDto>> GetByIdAsync(int artifactId, Guid jobId, Guid user, bool admin, CancellationToken cancellationToken = default);
+    Task<ResponseDto<StaffAiDraftJobDto>> CancelAsync(int artifactId, Guid jobId, Guid user, bool admin, CancellationToken cancellationToken = default);
+    Task<ResponseDto<bool>> DismissAsync(int artifactId, Guid jobId, Guid user, bool admin, CancellationToken cancellationToken = default);
+}
