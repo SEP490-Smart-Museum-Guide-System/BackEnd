@@ -281,6 +281,8 @@ try
     Check(visitReport is { TotalVisits: 2, UniqueVisitors: 1, GuidedVisits: 2, CompletedVisits: 1, ArtifactViews: 2 }, "Visit report uses museum-scoped start-time cohort and counts TourVersionId/PersonalizedTourId.");
     Check(visitReport.PopularArtifacts.Single() is { ArtifactId: var popularId, VisitCount: 2 } && popularId == artifact.Id,
         "Popular artifact counts visit items in selected museum.");
+    Check(visitReport.DailyStats.Sum(d => d.Visits) == 2 && visitReport.DailyStats.Sum(d => d.CompletedVisits) == 1,
+        "DailyStats aggregates visits and completions by Vietnam date.");
     await Fails(async () => await Run(s => s.VisitReport(otherMuseum.Id, visitStart.AddMinutes(-1), visitStart.AddHours(3), staff, false)), 403);
     await using (var db = Open())
     {

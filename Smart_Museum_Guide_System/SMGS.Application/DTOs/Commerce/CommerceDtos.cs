@@ -117,11 +117,13 @@ public record ExportReportResult(
     string ContentType,
     byte[] Content);
 public record PopularArtifactResponse(int ArtifactId, string ArtifactName, int VisitCount);
+public record DailyVisitMetric(string Date, int Visits, int CompletedVisits);
 public record VisitReportResponse(int TotalVisits, int UniqueVisitors, int GuidedVisits, int CompletedVisits,
     int ArtifactViews, IReadOnlyList<PopularArtifactResponse> PopularArtifacts)
 {
     public int StandardTourVisits { get; init; }
     public int PersonalizedTourVisits { get; init; }
+    public IReadOnlyList<DailyVisitMetric> DailyStats { get; init; } = [];
 }
 public record AccessResponse(bool Allowed, string AccessLevel);
 public record PassResponse(Guid Id, Guid OrderId, int MuseumId, string ProductName, int[] ResourceIds,

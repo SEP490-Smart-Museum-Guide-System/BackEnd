@@ -624,11 +624,32 @@ public partial class CommerceService(ApplicationDbContext db,
                              orderby g.Count() descending, g.Key.ArtifactId
                              select new PopularArtifactResponse(g.Key.ArtifactId, g.Key.Name, g.Count()))
                             .Take(10).ToListAsync();
+        var visitTimeline = await visits
+            .Select(v => new { v.StartedAt, v.Status })
+            .ToListAsync();
+
+        var dailyStats = visitTimeline
+            .GroupBy(v =>
+            {
+                var utc = v.StartedAt.Kind == DateTimeKind.Utc
+                    ? v.StartedAt
+                    : DateTime.SpecifyKind(v.StartedAt, DateTimeKind.Utc);
+                return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(utc, VisitTimeZone))
+                    .ToString("yyyy-MM-dd");
+            })
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => new DailyVisitMetric(
+                g.Key,
+                g.Count(),
+                g.Count(x => x.Status == VisitStatus.Completed)))
+            .ToList();
+
         return new VisitReportResponse(totals?.Total ?? 0, totals?.Visitors ?? 0, totals?.Guided ?? 0,
             totals?.Completed ?? 0, views, popular)
         {
             StandardTourVisits = totals?.StandardGuided ?? 0,
-            PersonalizedTourVisits = totals?.PersonalizedGuided ?? 0
+            PersonalizedTourVisits = totals?.PersonalizedGuided ?? 0,
+            DailyStats = dailyStats
         };
     }
 
