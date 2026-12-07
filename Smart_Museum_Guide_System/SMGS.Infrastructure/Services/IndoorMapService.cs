@@ -35,7 +35,7 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
     private async Task<IndoorMap> Load(int id, Guid user, bool admin, bool graph = true)
     {
         var query = db.IndoorMaps.AsQueryable();
-        if (graph) query = query.Include(m => m.Nodes).Include(m => m.Markers).Include(m => m.Edges).AsSplitQuery();
+        if (graph) query = query.Include(m => m.Nodes).Include(m => m.Markers.Where(pin => pin.ArtifactId == null || db.Artifacts.Any(a => a.Id == pin.ArtifactId))).Include(m => m.Edges).AsSplitQuery();
         var map = await query.SingleOrDefaultAsync(m => m.Id == id) ?? throw new IndoorMapException("Không tìm thấy sơ đồ.", 404);
         await Access(map.MuseumId, user, admin);
         return map;
@@ -443,6 +443,10 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
             where map.Id == id && museum.IsActive select map.PublishedJson).SingleOrDefaultAsync();
         if (json is null) throw new IndoorMapException("Sơ đồ chưa được xuất bản.", 404);
         var document = JsonSerializer.Deserialize<MapDocument>(json)!;
+        var pinIds = document.Markers.Where(m => m.ArtifactId.HasValue).Select(m => m.ArtifactId!.Value).ToArray();
+        var archived = await db.Artifacts.IgnoreQueryFilters().Where(a => a.DeletedAt != null && pinIds.Contains(a.Id))
+            .Select(a => a.Id).ToListAsync();
+        document.Markers.RemoveAll(m => m.ArtifactId is int artifactId && archived.Contains(artifactId));
         if (System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "en") return document;
         document.Name = document.NameEn ?? document.Name;
         var artifactIds = document.Markers.Where(m => m.ArtifactId.HasValue).Select(m => m.ArtifactId!.Value).ToArray();

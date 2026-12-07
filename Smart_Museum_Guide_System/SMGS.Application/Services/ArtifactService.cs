@@ -130,7 +130,6 @@ public class ArtifactService(
         {
             ArtifactDeletionResult.Deleted => ResponseDto<object>.Success(null!, "Đã xóa hiện vật."),
             ArtifactDeletionResult.Active => ResponseDto<object>.Fail("Hãy ẩn hiện vật trước khi xóa.", 409),
-            ArtifactDeletionResult.InUse => ResponseDto<object>.Fail("Hiện vật đang được tham chiếu và chưa thể xóa.", 409),
             _ => ResponseDto<object>.Fail("Không tìm thấy hiện vật.", 404)
         };
 

@@ -338,9 +338,9 @@ public class TourService(
     {
         var tour = await db.Set<Tour>()
             .AsNoTracking()
-            .Include(x => x.Items.OrderBy(i => i.OrderNo))
+            .Include(x => x.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
             .Include(x => x.Versions.OrderByDescending(v => v.VersionNo))
-                .ThenInclude(v => v.Items.OrderBy(i => i.OrderNo))
+                .ThenInclude(v => v.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
             .SingleOrDefaultAsync(x => x.Id == id)
             ?? throw new ExperienceException("Không tìm thấy tour.", 404);
 
@@ -375,6 +375,7 @@ public class TourService(
             tour.Versions = [];
         }
 
+        if (user is null && tour.Items.Count == 0) throw new ExperienceException("Tour không còn điểm dừng.", 404);
         return tour;
     }
 
@@ -448,14 +449,16 @@ public class TourService(
         var tours = await db.Set<Tour>()
             .AsNoTracking()
             .Where(x => x.MuseumId == museumId &&
-                        (x.Status == "published" ||
-                         x.Versions.Any(v => v.Status == TourVersionStatuses.Approved && v.PublicAt <= now)))
+                        (x.Versions.Where(v => v.Status == TourVersionStatuses.Approved && v.PublicAt <= now)
+                            .OrderByDescending(v => v.VersionNo)
+                            .Select(v => (bool?)v.Items.Any(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)))
+                            .FirstOrDefault() ?? (x.Status == "published" && x.Items.Any(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)))))
             .OrderBy(x => x.Id)
             .Skip(skip)
             .Take(take)
-            .Include(x => x.Items.OrderBy(i => i.OrderNo))
+            .Include(x => x.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
             .Include(x => x.Versions.OrderByDescending(v => v.VersionNo))
-                .ThenInclude(v => v.Items.OrderBy(i => i.OrderNo))
+                .ThenInclude(v => v.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
             .ToListAsync();
 
         foreach (var tour in tours)
@@ -762,12 +765,13 @@ public class TourService(
         var now = UtcNow;
         var version = await db.Set<TourVersion>()
             .AsNoTracking()
-            .Include(v => v.Items.OrderBy(i => i.OrderNo))
+            .Include(v => v.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
             .Where(v => v.TourId == tourId && v.Status == TourVersionStatuses.Approved && v.PublicAt <= now)
             .OrderByDescending(v => v.VersionNo)
             .FirstOrDefaultAsync()
             ?? throw new ExperienceException("Không tìm thấy phiên bản công khai cho tour này.", 404);
 
+        if (version.Items.Count == 0) throw new ExperienceException("Tour không còn điểm dừng.", 404);
         LocalizePublicVersion(version);
         return version;
     }
@@ -1093,7 +1097,7 @@ public class TourService(
         // Lấy tất cả phiên bản đã duyệt & tới giờ công bố của bảo tàng, sau đó chọn bản VersionNo lớn nhất cho mỗi TourId.
         var publicVersions = await db.Set<TourVersion>()
             .AsNoTracking()
-            .Include(v => v.Items.OrderBy(i => i.OrderNo))
+            .Include(v => v.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
             .Where(v => v.Status == TourVersionStatuses.Approved &&
                         v.PublicAt <= now &&
                         db.Set<Tour>().Any(t => t.Id == v.TourId && t.MuseumId == museumId))
@@ -1206,10 +1210,11 @@ public class TourService(
         var now = UtcNow;
         var version = await db.Set<TourVersion>()
             .AsNoTracking()
-            .Include(v => v.Items.OrderBy(i => i.OrderNo))
+            .Include(v => v.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
             .SingleOrDefaultAsync(v => v.Id == request.TourVersionId)
             ?? throw new ExperienceException("Không tìm thấy phiên bản tour.", 404);
 
+        if (version.Items.Count == 0) throw new ExperienceException("Tour không còn điểm dừng.", 409);
         if (!version.IsPublicAt(now))
         {
             throw new ExperienceException("Chỉ có thể lưu phiên bản tour đang công khai.", 400);
@@ -1322,7 +1327,7 @@ public class TourService(
         var versionIds = routes.Select(r => r.TourVersionId).Distinct().ToArray();
         var versions = await db.Set<TourVersion>()
             .AsNoTracking()
-            .Include(v => v.Items.OrderBy(i => i.OrderNo))
+            .Include(v => v.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
             .Where(v => versionIds.Contains(v.Id))
             .ToDictionaryAsync(v => v.Id);
 
@@ -1347,7 +1352,7 @@ public class TourService(
 
         var version = await db.Set<TourVersion>()
             .AsNoTracking()
-            .Include(v => v.Items.OrderBy(i => i.OrderNo))
+            .Include(v => v.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
             .SingleOrDefaultAsync(v => v.Id == route.TourVersionId)
             ?? throw new ExperienceException("Không tìm thấy phiên bản tour đã lưu.", 404);
 

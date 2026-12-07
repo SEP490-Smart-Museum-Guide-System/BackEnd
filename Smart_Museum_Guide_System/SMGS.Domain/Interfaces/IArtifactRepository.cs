@@ -2,7 +2,7 @@ using SMGS.Domain.Entities;
 
 namespace SMGS.Domain.Interfaces;
 
-public enum ArtifactDeletionResult { Deleted, NotFound, Active, InUse }
+public enum ArtifactDeletionResult { Deleted, NotFound, Active }
 
 public interface IArtifactRepository
 {

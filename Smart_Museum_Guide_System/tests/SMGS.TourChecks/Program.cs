@@ -628,6 +628,32 @@ try
         "TC-021/TC-023: Visitor A completes tour against pinned v1 stops");
 
     // -------------------------------------------------------------------------
+    await using (var db = Open())
+    await using (var rollback = await db.Database.BeginTransactionAsync())
+    {
+        var repository = new SMGS.Infrastructure.Repositories.ArtifactRepository(db);
+        foreach (var artifact in new[] { art1, art2, art3 })
+        {
+            await db.Artifacts.Where(a => a.Id == artifact.Id).ExecuteUpdateAsync(u => u.SetProperty(a => a.IsActive, false));
+            Check(await repository.DeleteHiddenAsync(artifact.Id) == SMGS.Domain.Interfaces.ArtifactDeletionResult.Deleted,
+                "Admin can remove a hidden artifact with tour and visitor references.");
+            Check(await repository.GetByIdAsync(artifact.Id) == null && await repository.GetByQrCodeAsync(artifact.QrCode!) == null,
+                "Removed artifact cannot be opened or scanned.");
+            if (artifact.Id == art1.Id)
+            {
+                var published = await Tours(db).GetPublicTourVersionAsync(createdTour.Id);
+                Check(published.Items.Count == 2 && published.Items.All(i => i.ArtifactId != artifact.Id), "Partial tour remains available with two stops.");
+                var history = await Progress(db).GetProgressAsync(visitorA, visitA.Id);
+                Check(history.Status == VisitStatus.Completed && history.Stops.Any(i => i.ArtifactId == art1.Id && i.ArtifactName != null && i.LastVisitedAt != null),
+                    "Completed visit retains the deleted stop name and scan result.");
+            }
+        }
+        Check(!(await Tours(db).ListAsync(museum.Id, false, null, false, 1, 100)).Any(t => t.Id == createdTour.Id),
+            "Empty tour disappears from the public catalog.");
+        await Reject(async () => { await Tours(db).GetPublicTourVersionAsync(createdTour.Id); }, 404, "An empty tour has no public route.");
+        await rollback.RollbackAsync();
+    }
+
     // TC-027: Khi bảo tàng mở bán Gói dịch vụ số (CommerceProduct Kind=digital),
     // khách chưa có MuseumPass còn hiệu lực bị chặn 403 khi đi tour / lưu lộ trình;
     // sau khi mua gói số còn hiệu lực cho ngày hôm nay thì bắt đầu tour thành công.

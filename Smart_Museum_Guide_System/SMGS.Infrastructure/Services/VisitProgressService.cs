@@ -192,7 +192,7 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
             else if (tour.Status == "published")
             {
                 // Tương thích ngược với dữ liệu cũ chỉ có bảng Tour/TourItem.
-                var ids = await db.Set<TourItem>().Where(i => i.TourId == tourId).Select(i => i.ArtifactId).ToListAsync();
+                var ids = await db.Set<TourItem>().Where(i => i.TourId == tourId && db.Artifacts.Any(a => a.Id == i.ArtifactId)).Select(i => i.ArtifactId).ToListAsync();
                 if (ids.Count == 0 || await db.Artifacts.CountAsync(a => ids.Contains(a.Id) && a.IsActive && a.MuseumId == request.MuseumId) != ids.Count)
                 {
                     throw new ExperienceException("Tour có hiện vật không còn khả dụng.", 409);
@@ -306,7 +306,7 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
         else if (visit.PersonalizedTourId is Guid personalId)
         {
             if (personal is null) throw new ExperienceException("Dịch vụ hành trình cá nhân chưa sẵn sàng.", 503);
-            var plan = await personal.Get(personalId, user, default);
+            var plan = await personal.Get(personalId, user, default, historical: visit.Status != VisitStatus.InProgress);
             stops = plan.Stops.Select(s => new ProgressStop(s.ArtifactId, s.OrderNo,
                 visited.SingleOrDefault(v => v.ArtifactId == s.ArtifactId)?.LastVisitedAt)).ToList();
         }
@@ -318,6 +318,14 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
                 .ToList();
         }
 
+        var ids = stops.Select(s => s.ArtifactId).ToArray();
+        var historical = visit.Status != VisitStatus.InProgress;
+        var english = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en";
+        var names = await db.Artifacts.IgnoreQueryFilters().Where(a => ids.Contains(a.Id) && (historical || a.DeletedAt == null))
+            .Select(a => new { a.Id, Name = english ? a.Translations.Where(t => t.LanguageCode == "en").Select(t => t.Name).FirstOrDefault() ?? a.Name : a.Name })
+            .ToDictionaryAsync(a => a.Id, a => a.Name);
+        stops = stops.Where(stop => names.ContainsKey(stop.ArtifactId))
+            .Select(stop => stop with { ArtifactName = names[stop.ArtifactId] }).ToList();
         var nextStop = visit.TourId is null && visit.TourVersionId is null && visit.PersonalizedTourId is null
             ? null
             : stops.FirstOrDefault(x => x.LastVisitedAt is null)?.ArtifactId;
@@ -426,7 +434,8 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
     private async Task ValidateRequiredStopsAsync(Visit visit, IEnumerable<int> required)
     {
         var seen = await db.Set<VisitItem>().Where(v => v.VisitId == visit.Id).Select(v => v.ArtifactId).ToListAsync();
-        var missing = required.Except(seen).ToArray();
+        var requiredIds = required.Except(seen).ToArray();
+        var missing = await db.Artifacts.Where(a => requiredIds.Contains(a.Id)).Select(a => a.Id).ToArrayAsync();
         if (missing.Length == 0) return;
 
         var available = await db.Artifacts.CountAsync(a =>
@@ -440,7 +449,7 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
     private async Task ValidateActiveArtifactsForVersionAsync(int museumId, int tourVersionId)
     {
         var ids = await db.Set<TourVersionItem>()
-            .Where(i => i.TourVersionId == tourVersionId)
+            .Where(i => i.TourVersionId == tourVersionId && db.Artifacts.Any(a => a.Id == i.ArtifactId))
             .Select(i => i.ArtifactId)
             .ToListAsync();
 

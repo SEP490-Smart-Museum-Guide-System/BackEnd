@@ -122,7 +122,7 @@ public record ScanResult(long RecognitionId, int ArtifactId, int? VisitId, DateT
     public int PointsAwarded { get; init; }
     public IReadOnlyList<EarnedBadge> NewBadges { get; init; } = [];
 }
-public record ProgressStop(int ArtifactId, int OrderNo, DateTime? LastVisitedAt);
+public record ProgressStop(int ArtifactId, int OrderNo, DateTime? LastVisitedAt, string? ArtifactName = null);
 public record VisitProgress(int VisitId, int? TourId, string Status, IReadOnlyList<ProgressStop> Stops, int? NextArtifactId, int? TourVersionId = null, int? TourVersionNo = null)
 {
     public Guid? PersonalizedTourId { get; init; }

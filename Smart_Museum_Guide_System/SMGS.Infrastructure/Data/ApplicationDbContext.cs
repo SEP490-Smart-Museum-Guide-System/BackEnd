@@ -238,6 +238,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<Artifact>(entity =>
         {
             entity.ToTable("artifacts");
+            entity.HasQueryFilter(a => a.DeletedAt == null);
+            entity.Property(a => a.DeletedAt).IsConcurrencyToken();
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).UseIdentityAlwaysColumn();
             entity.Property(e => e.Name).IsRequired().HasMaxLength(300);

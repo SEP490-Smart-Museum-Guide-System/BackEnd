@@ -145,19 +145,32 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
     private static PersonalTourResult Deserialize(PersonalizedTour row) =>
         JsonSerializer.Deserialize<PersonalTourResult>(row.SnapshotJson, Json)
             ?? throw new ExperienceException("Không đọc được hành trình đã lưu.", 409);
-    public async Task<PersonalTourResult> Get(Guid id, Guid user, CancellationToken ct) => Deserialize(
-        await db.Set<PersonalizedTour>().AsNoTracking().SingleOrDefaultAsync(p => p.Id == id && p.OwnerId == user, ct)
+    private async Task<List<PersonalTourResult>> AvailableStops(List<PersonalTourResult> plans, CancellationToken ct)
+    {
+        var ids = plans.SelectMany(p => p.Stops.Select(s => s.ArtifactId)).Distinct().ToArray();
+        var available = (await db.Artifacts.Where(a => ids.Contains(a.Id)).Select(a => a.Id).ToListAsync(ct)).ToHashSet();
+        return plans.Select(p => p with { Stops = p.Stops.Where(s => available.Contains(s.ArtifactId)).ToList() }).ToList();
+    }
+
+    public async Task<PersonalTourResult> Get(Guid id, Guid user, CancellationToken ct, bool historical = false)
+    {
+        var plan = Deserialize(await db.Set<PersonalizedTour>().AsNoTracking().SingleOrDefaultAsync(p => p.Id == id && p.OwnerId == user, ct)
             ?? throw new ExperienceException("Không tìm thấy hành trình cá nhân.", 404));
+        return historical ? plan : (await AvailableStops([plan], ct)).Single();
+    }
+
     public async Task<IReadOnlyList<PersonalTourResult>> Mine(Guid user, int page, int pageSize, CancellationToken ct)
     {
         var (skip, take) = ExperienceAccess.Page(page, pageSize);
-        return (await db.Set<PersonalizedTour>().AsNoTracking().Where(p => p.OwnerId == user).OrderByDescending(p => p.CreatedAt)
+        var plans = (await db.Set<PersonalizedTour>().AsNoTracking().Where(p => p.OwnerId == user).OrderByDescending(p => p.CreatedAt)
             .Skip(skip).Take(take).ToListAsync(ct)).Select(Deserialize).ToList();
+        return await AvailableStops(plans, ct);
     }
     public async Task<PersonalTourResult> ValidateForStart(Guid id, int museumId, Guid user, CancellationToken ct)
     {
         var saved = await Get(id, user, ct);
         if (saved.MuseumId != museumId) throw new ExperienceException("Hành trình không thuộc bảo tàng này.", 400);
+        if (saved.Stops.Count == 0) throw new ExperienceException("Hành trình không còn điểm dừng.", 409);
         await CheckAvailable(saved, user, false, ct);
         return saved;
     }

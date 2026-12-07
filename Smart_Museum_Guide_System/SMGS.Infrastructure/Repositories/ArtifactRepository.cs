@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Numerics;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using SMGS.Domain.Entities;
 using SMGS.Domain.Interfaces;
 using SMGS.Infrastructure.Data;
@@ -70,7 +69,7 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
     public async Task<bool> ExistsByQrCodeAsync(string qrCode, int? excludeId = null)
     {
         var normalized = qrCode.Trim();
-        var query = db.Artifacts.Where(a => a.QrCode == normalized);
+        var query = db.Artifacts.IgnoreQueryFilters().Where(a => a.QrCode == normalized);
 
         if (excludeId.HasValue)
             query = query.Where(a => a.Id != excludeId.Value);
@@ -81,7 +80,7 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
     private async Task<bool> ExistsByCodeAsync(int museumId, string code, int? excludeId = null)
     {
         var normalized = code.Trim().ToLower();
-        var query = db.Artifacts.Where(a =>
+        var query = db.Artifacts.IgnoreQueryFilters().Where(a =>
             a.MuseumId == museumId &&
             a.Code != null &&
             a.Code.ToLower() == normalized);
@@ -129,7 +128,7 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
 
         if (string.IsNullOrWhiteSpace(artifact.Code))
         {
-            var codes = await db.Artifacts
+            var codes = await db.Artifacts.IgnoreQueryFilters()
                 .Where(a => a.MuseumId == artifact.MuseumId && a.Code != null && a.Code.ToUpper().StartsWith("HV"))
                 .Select(a => a.Code!)
                 .ToListAsync();
@@ -175,17 +174,11 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
 
     public async Task<ArtifactDeletionResult> DeleteHiddenAsync(int id)
     {
-        try
-        {
-            var deleted = await db.Artifacts.Where(a => a.Id == id && !a.IsActive).ExecuteDeleteAsync();
-            if (deleted > 0) return ArtifactDeletionResult.Deleted;
-            return await db.Artifacts.AnyAsync(a => a.Id == id)
-                ? ArtifactDeletionResult.Active : ArtifactDeletionResult.NotFound;
-        }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
-        {
-            return ArtifactDeletionResult.InUse;
-        }
+        var archived = await db.Artifacts.Where(a => a.Id == id && !a.IsActive)
+            .ExecuteUpdateAsync(update => update.SetProperty(a => a.DeletedAt, DateTime.UtcNow));
+        if (archived != 0) return ArtifactDeletionResult.Deleted;
+        return await db.Artifacts.AnyAsync(a => a.Id == id)
+            ? ArtifactDeletionResult.Active : ArtifactDeletionResult.NotFound;
     }
 
     private Task<Museum?> LockMuseumAsync(int id) => db.Museums
