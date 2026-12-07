@@ -48,7 +48,7 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
 
     private static MapDocument Document(IndoorMap m) => new()
     {
-        Id = m.Id, MuseumId = m.MuseumId, FloorId = m.FloorId, Name = m.Name, Revision = m.Revision,
+        Id = m.Id, MuseumId = m.MuseumId, FloorId = m.FloorId, Name = m.Name, NameEn = m.NameEn, Revision = m.Revision,
         ImageKey = m.ImageKey, ImageWidth = m.ImageWidth, ImageHeight = m.ImageHeight,
         PublishedAt = m.PublishedAt, Nodes = m.Nodes.ToList(), Markers = m.Markers.ToList(), Edges = m.Edges.ToList()
     };
@@ -370,6 +370,7 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
         await using var tx = await db.Database.BeginTransactionAsync();
         var map = await Load(id, user, admin, false); CheckRevision(map, draft.Revision);
         await ValidateLinks(map, draft);
+        if (draft.NameEn is not null) map.NameEn = string.IsNullOrWhiteSpace(draft.NameEn) ? null : draft.NameEn.Trim();
         map.Revision++; await db.SaveChangesAsync(); // Claims the revision before replacing dependent rows.
         await db.MapMarkers.Where(m => m.IndoorMapId == id).ExecuteDeleteAsync();
         await db.MapEdges.Where(m => m.IndoorMapId == id).ExecuteDeleteAsync();
@@ -441,7 +442,24 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
         var json = await (from map in db.IndoorMaps join museum in db.Museums on map.MuseumId equals museum.Id
             where map.Id == id && museum.IsActive select map.PublishedJson).SingleOrDefaultAsync();
         if (json is null) throw new IndoorMapException("Sơ đồ chưa được xuất bản.", 404);
-        return JsonSerializer.Deserialize<MapDocument>(json)!;
+        var document = JsonSerializer.Deserialize<MapDocument>(json)!;
+        if (System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "en") return document;
+        document.Name = document.NameEn ?? document.Name;
+        var artifactIds = document.Markers.Where(m => m.ArtifactId.HasValue).Select(m => m.ArtifactId!.Value).ToArray();
+        var galleryIds = document.Markers.Where(m => m.GalleryId.HasValue).Select(m => m.GalleryId!.Value).ToArray();
+        var artifacts = await db.Artifacts.Where(a => a.MuseumId == document.MuseumId && artifactIds.Contains(a.Id))
+            .SelectMany(a => a.Translations.Where(t => t.LanguageCode == "en")).ToDictionaryAsync(t => t.ArtifactId, t => t.Name);
+        var galleries = await db.Galleries.Where(g => galleryIds.Contains(g.Id) && g.NameEn != null)
+            .ToDictionaryAsync(g => g.Id, g => g.NameEn!);
+        foreach (var marker in document.Markers)
+        {
+            if (!string.IsNullOrWhiteSpace(marker.LabelEn)) marker.Label = marker.LabelEn;
+            else if (marker.Type == "artifact" && artifacts.TryGetValue(marker.ArtifactId ?? 0, out var artifact)) marker.Label = artifact;
+            else if (marker.Type == "gallery" && galleries.TryGetValue(marker.GalleryId ?? 0, out var gallery)) marker.Label = gallery;
+        }
+        foreach (var node in document.Nodes)
+            if (!string.IsNullOrWhiteSpace(node.LabelEn)) node.Label = node.LabelEn;
+        return document;
     }
 
     public async Task<string> ImageKey(int id, Guid user, bool admin, bool published) =>

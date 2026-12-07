@@ -88,6 +88,8 @@ public class TourService(
                 new TourVersion
                 {
                     VersionNo = 1,
+                    TitleEn = request.TitleEn?.Trim(),
+                    DescriptionEn = request.DescriptionEn?.Trim(),
                     Title = title,
                     Description = description,
                     EstimatedMinutes = request.EstimatedMinutes,
@@ -152,6 +154,8 @@ public class TourService(
         {
             db.RemoveRange(latestDraft.Items);
             await db.SaveChangesAsync();
+            latestDraft.TitleEn = request.Tour.TitleEn?.Trim() ?? latestDraft.TitleEn;
+            latestDraft.DescriptionEn = request.Tour.DescriptionEn?.Trim() ?? latestDraft.DescriptionEn;
             latestDraft.Title = title;
             latestDraft.Description = description;
             latestDraft.EstimatedMinutes = request.Tour.EstimatedMinutes;
@@ -169,6 +173,8 @@ public class TourService(
             db.Set<TourVersion>().Add(new TourVersion
             {
                 TourId = id,
+                TitleEn = request.Tour.TitleEn?.Trim(),
+                DescriptionEn = request.Tour.DescriptionEn?.Trim(),
                 VersionNo = maxVersionNo + 1,
                 Title = title,
                 Description = description,
@@ -515,7 +521,7 @@ public class TourService(
                 source.Title,
                 source.Description,
                 source.EstimatedMinutes,
-                source.Items.OrderBy(i => i.OrderNo).Select(i => i.ArtifactId).ToArray());
+                source.Items.OrderBy(i => i.OrderNo).Select(i => i.ArtifactId).ToArray(), source.TitleEn, source.DescriptionEn);
         }
 
         await Validate(tour.MuseumId, content);
@@ -529,6 +535,8 @@ public class TourService(
         {
             TourId = tourId,
             VersionNo = maxVersionNo + 1,
+            TitleEn = content.TitleEn?.Trim(),
+            DescriptionEn = content.DescriptionEn?.Trim(),
             Title = content.Title.Trim(),
             Description = content.Description.Trim(),
             EstimatedMinutes = content.EstimatedMinutes,
@@ -572,6 +580,8 @@ public class TourService(
         db.RemoveRange(version.Items);
         await db.SaveChangesAsync();
 
+        version.TitleEn = request.TitleEn?.Trim() ?? version.TitleEn;
+        version.DescriptionEn = request.DescriptionEn?.Trim() ?? version.DescriptionEn;
         version.Title = request.Title.Trim();
         version.Description = request.Description.Trim();
         version.EstimatedMinutes = request.EstimatedMinutes;
@@ -758,6 +768,7 @@ public class TourService(
             .FirstOrDefaultAsync()
             ?? throw new ExperienceException("Không tìm thấy phiên bản công khai cho tour này.", 404);
 
+        LocalizePublicVersion(version);
         return version;
     }
 
@@ -1171,8 +1182,8 @@ public class TourService(
                     TourId: v.TourId,
                     TourVersionId: v.Id,
                     VersionNo: v.VersionNo,
-                    Title: v.Title,
-                    Description: v.Description,
+                    Title: VisitorText(v.Title, v.TitleEn),
+                    Description: VisitorText(v.Description, v.DescriptionEn),
                     EstimatedMinutes: v.EstimatedMinutes,
                     ArtifactIds: orderedArtifacts,
                     TopicIds: tourTopicIds,
@@ -1241,8 +1252,8 @@ public class TourService(
             TourId: tour.Id,
             TourVersionId: version.Id,
             VersionNo: version.VersionNo,
-            Title: version.Title,
-            Description: version.Description,
+            Title: VisitorText(version.Title, version.TitleEn),
+            Description: VisitorText(version.Description, version.DescriptionEn),
             EstimatedMinutes: version.EstimatedMinutes,
             ArtifactIds: orderedArtifacts,
             TopicIds: topicNames.Keys.OrderBy(id => id).ToArray(),
@@ -1357,10 +1368,20 @@ public class TourService(
             _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
         };
 
+    private static string VisitorText(string original, string? english) =>
+        System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" && !string.IsNullOrWhiteSpace(english) ? english : original;
+
+    private static void LocalizePublicVersion(TourVersion version)
+    {
+        version.Title = VisitorText(version.Title, version.TitleEn);
+        version.Description = VisitorText(version.Description, version.DescriptionEn);
+    }
+
     private static void ProjectPublicVersionOntoTour(Tour tour, TourVersion publicVersion)
     {
         // Public responses must not serialize submitted/draft navigation entries.
         tour.Versions = [publicVersion];
+        LocalizePublicVersion(publicVersion);
         tour.Title = publicVersion.Title;
         tour.Description = publicVersion.Description;
         tour.EstimatedMinutes = publicVersion.EstimatedMinutes;
@@ -1428,8 +1449,8 @@ public class TourService(
             TourId: route.TourId,
             TourVersionId: route.TourVersionId,
             VersionNo: version.VersionNo,
-            Title: version.Title,
-            Description: version.Description,
+            Title: VisitorText(version.Title, version.TitleEn),
+            Description: VisitorText(version.Description, version.DescriptionEn),
             EstimatedMinutes: version.EstimatedMinutes,
             ArtifactIds: artifactIds,
             TopicIds: topicIds,
@@ -1545,7 +1566,8 @@ public class TourService(
                     StopCount: stops.Count,
                     Stops: stops,
                     ActiveVisitorCount: activeCount,
-                    CompletedVisitCount: completedCount);
+                    CompletedVisitCount: completedCount,
+                    TitleEn: v.TitleEn, DescriptionEn: v.DescriptionEn);
             })
             .ToList();
     }

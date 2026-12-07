@@ -418,11 +418,18 @@ try
     await setup.SaveChangesAsync();
 
     // -------------------------------------------------------------------------
+    await using (var englishDb = Open())
+    await using (var isolatedData = await englishDb.Database.BeginTransactionAsync())
+    {
+        await VisitorEnglishChecks.Run(englishDb, museum.Id, otherMuseum.Id, staff, art1, topicCeramics);
+        await isolatedData.RollbackAsync();
+    }
+
     // TC-014, TC-015, TC-016: Tạo tour -> v1 Draft -> Submit -> Curator Approve
     // -------------------------------------------------------------------------
     var createdTour = await Run(db => Tours(db).CreateAsync(
         museum.Id,
-        new TourRequest("Hành trình Gốm & Cung đình v1", "Bản đầu tiên gồm 2 điểm dừng", 40, [art1.Id, art2.Id]),
+        new TourRequest("Hành trình Gốm & Cung đình v1", "Bản đầu tiên gồm 2 điểm dừng", 40, [art1.Id, art2.Id], "Ceramics tour", "Two stops"),
         staff,
         false));
 
@@ -475,6 +482,18 @@ try
     Check(pubV1.Id == v1Id && pubV1.VersionNo == 1, "TC-014: Approved v1 with PublicAt <= now is public");
 
     // -------------------------------------------------------------------------
+    var originalCulture = System.Globalization.CultureInfo.CurrentUICulture;
+    try
+    {
+        System.Globalization.CultureInfo.CurrentUICulture = new("en");
+        var english = await Run(db => Tours(db).GetAsync(createdTour.Id, null, false));
+        Check(english.Title == "Ceramics tour" && english.Description == "Two stops", "Visitor receives approved English tour");
+        Check((await Run(db => Tours(db).GetPublicTourVersionAsync(createdTour.Id))).Title == english.Title, "Public tour version matches visitor detail");
+        System.Globalization.CultureInfo.CurrentUICulture = new("vi");
+        Check((await Run(db => Tours(db).GetAsync(createdTour.Id, null, false))).Title == "Hành trình Gốm & Cung đình v1", "Reading English preserves Vietnamese");
+    }
+    finally { System.Globalization.CultureInfo.CurrentUICulture = originalCulture; }
+
     // TC-017, TC-018, TC-019: Gợi ý lộ trình, lưu SavedRoute và mở lại
     // -------------------------------------------------------------------------
     var recResult = await Run(db => Tours(db).RecommendAsync(
@@ -719,9 +738,10 @@ try
 
     clock.Now = clock.Now.AddHours(25);
 
-    var queueAfterExpiry = await Run(db => Tours(db).ListReviewQueueAsync(museum.Id, null, curator, false, 1, 20));
+    // Include approved versions so this assertion actually reads visit statistics.
+    var queueAfterExpiry = await Run(db => Tours(db).ListReviewQueueAsync(museum.Id, "all", curator, false, 1, 20));
     Check(
-        queueAfterExpiry.Where(q => q.TourId == createdTour.Id).All(q => q.ActiveVisitorCount == 0),
+        queueAfterExpiry.Any(q => q.TourId == createdTour.Id) && queueAfterExpiry.Where(q => q.TourId == createdTour.Id).All(q => q.ActiveVisitorCount == 0),
         "TC-028: Stale InProgress visits auto-expire after 1 day so ActiveVisitorCount drops to 0");
 
     var expiredVisitRow = await Run(db => db.Visits.AsNoTracking().SingleAsync(v => v.Id == entitledVisit.Id));

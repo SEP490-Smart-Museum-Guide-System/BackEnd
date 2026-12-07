@@ -2,6 +2,7 @@ namespace SMGS.Domain.Entities;
 
 public class Floor
 {
+    public string? NameEn { get; set; }
     public int Id { get; set; }
 
     public int BuildingId { get; set; }

@@ -27,7 +27,10 @@ public class VisitorDirectoryController(ApplicationDbContext db) : ControllerBas
             join b in db.Buildings on f.BuildingId equals b.Id
             where b.MuseumId == museumId
             orderby b.Name, f.LevelNo, g.Name
-            select new { g.Id, g.Name, FloorId = f.Id, FloorName = f.Name, f.LevelNo, BuildingName = b.Name }).ToListAsync(token);
+            select new { g.Id, Description = languageCode == "en" ? g.DescriptionEn ?? g.Description : g.Description,
+                Name = languageCode == "en" ? g.NameEn ?? g.Name : g.Name, FloorId = f.Id,
+                FloorName = languageCode == "en" ? f.NameEn ?? f.Name : f.Name, f.LevelNo,
+                BuildingName = languageCode == "en" ? b.NameEn ?? b.Name : b.Name }).ToListAsync(token);
         var artifacts = await db.Artifacts.AsNoTracking().Where(a => a.MuseumId == museumId && a.IsActive)
             .Select(a => new { a.Id, Name = languageCode == "en"
                 ? a.Translations.Where(t => t.LanguageCode == "en").Select(t => t.Name).FirstOrDefault() ?? a.Name : a.Name, a.GalleryId })
@@ -40,10 +43,14 @@ public class VisitorDirectoryController(ApplicationDbContext db) : ControllerBas
             var map = JsonSerializer.Deserialize<MapDocument>(snapshot.PublishedJson!);
             if (map is not null && map.Id == snapshot.Id && map.MuseumId == museumId) maps.Add(map);
         }
+        var floors = await (from f in db.Floors.AsNoTracking() join b in db.Buildings on f.BuildingId equals b.Id
+            where b.MuseumId == museumId
+            select new { f.Id, f.LevelNo, FloorName = languageCode == "en" ? f.NameEn ?? f.Name : f.Name,
+                BuildingName = languageCode == "en" ? b.NameEn ?? b.Name : b.Name }).ToDictionaryAsync(f => f.Id, token);
         object MapInfo(MapDocument map)
         {
-            var room = rooms.FirstOrDefault(g => g.FloorId == map.FloorId);
-            return new { map.Id, map.Name, map.FloorId, map.Revision, FloorName = room?.FloorName, BuildingName = room?.BuildingName };
+            var floor = floors.GetValueOrDefault(map.FloorId ?? 0);
+            return new { map.Id, Name = languageCode == "en" ? map.NameEn ?? map.Name : map.Name, map.FloorId, map.Revision, FloorName = floor?.FloorName, BuildingName = floor?.BuildingName, LevelNo = floor?.LevelNo };
         }
         var rows = artifacts.Select(artifact =>
         {

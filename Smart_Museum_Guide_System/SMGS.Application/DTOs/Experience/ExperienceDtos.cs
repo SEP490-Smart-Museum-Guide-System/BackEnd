@@ -4,7 +4,8 @@ using SMGS.Application.DTOs.IndoorMap;
 namespace SMGS.Application.DTOs.Experience;
 
 public record TourRequest([Required, StringLength(200)] string Title, [StringLength(4000)] string Description,
-    [Range(1, 1440)] int EstimatedMinutes, [Required, MinLength(1), MaxLength(100)] int[] ArtifactIds);
+    [Range(1, 1440)] int EstimatedMinutes, [Required, MinLength(1), MaxLength(100)] int[] ArtifactIds,
+    [StringLength(200)] string? TitleEn = null, [StringLength(4000)] string? DescriptionEn = null);
 public record UpdateTourRequest([Range(1, int.MaxValue)] int Revision, [Required] TourRequest Tour);
 public record CreateTourVersionRequest(int? CopyFromVersionId, TourRequest? Content);
 public record ApproveTourVersionRequest(DateTime? PublicAt, [StringLength(1000)] string? Note);
@@ -39,7 +40,7 @@ public record TourVersionReviewItemDto(
     int StopCount,
     IReadOnlyList<TourVersionStopDetailDto> Stops,
     int ActiveVisitorCount = 0,
-    int CompletedVisitCount = 0);
+    int CompletedVisitCount = 0, string? TitleEn = null, string? DescriptionEn = null);
 public record TourVersionStatusSummaryDto(
     int MuseumId,
     int TotalTours,

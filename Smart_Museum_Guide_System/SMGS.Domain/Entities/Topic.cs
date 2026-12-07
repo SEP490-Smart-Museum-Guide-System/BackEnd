@@ -2,6 +2,8 @@ namespace SMGS.Domain.Entities;
 
 public class Topic
 {
+    public string? NameEn { get; set; }
+    public string? DescriptionEn { get; set; }
     public int Id { get; set; }
     public int MuseumId { get; set; }
     public string Name { get; set; } = string.Empty;

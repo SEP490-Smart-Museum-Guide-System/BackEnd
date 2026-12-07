@@ -2,6 +2,7 @@ namespace SMGS.Domain.Entities;
 
 public class Building
 {
+    public string? NameEn { get; set; }
     public int Id { get; set; }
     public int MuseumId { get; set; }
     public string Name { get; set; } = "";
@@ -19,6 +20,7 @@ public class StaffAssignment
 
 public class IndoorMap
 {
+    public string? NameEn { get; set; }
     public int Id { get; set; }
     public int MuseumId { get; set; }
     public int? FloorId { get; set; }
@@ -36,6 +38,7 @@ public class IndoorMap
 
 public class MapNode
 {
+    public string? LabelEn { get; set; }
     public Guid Id { get; set; }
     public int IndoorMapId { get; set; }
     public string Label { get; set; } = "";
@@ -47,6 +50,7 @@ public class MapNode
 
 public class MapMarker
 {
+    public string? LabelEn { get; set; }
     public Guid Id { get; set; }
     public int IndoorMapId { get; set; }
     public string Label { get; set; } = "";

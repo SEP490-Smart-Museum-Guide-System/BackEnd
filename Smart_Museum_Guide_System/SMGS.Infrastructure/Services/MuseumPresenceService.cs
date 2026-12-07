@@ -157,20 +157,29 @@ public sealed class MuseumPresenceService(ApplicationDbContext db, TimeProvider 
         {
             (map, marker) = anchor;
         }
+        var english = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en";
         var galleryId = marker?.GalleryId ?? artifact?.GalleryId;
         var room = await (from g in db.Galleries.AsNoTracking() join f in db.Floors on g.FloorId equals f.Id
             join b in db.Buildings on f.BuildingId equals b.Id where g.Id == galleryId && b.MuseumId == museumId
-            select new { g.Name, FloorId = f.Id, FloorName = f.Name, BuildingName = b.Name }).FirstOrDefaultAsync();
+            select new { Name = english ? g.NameEn ?? g.Name : g.Name, FloorId = f.Id, FloorName = english ? f.NameEn ?? f.Name : f.Name, BuildingName = english ? b.NameEn ?? b.Name : b.Name }).FirstOrDefaultAsync();
         var floorId = room?.FloorId ?? map?.FloorId;
         var floor = room == null && floorId != null
             ? await (from f in db.Floors join b in db.Buildings on f.BuildingId equals b.Id
                 where f.Id == floorId && b.MuseumId == museumId
-                select new { FloorName = f.Name, BuildingName = b.Name }).FirstOrDefaultAsync()
+                select new { FloorName = english ? f.NameEn ?? f.Name : f.Name, BuildingName = english ? b.NameEn ?? b.Name : b.Name }).FirstOrDefaultAsync()
             : null;
+        var label = marker?.Label ?? artifact?.Name;
+        if (english)
+        {
+            var artifactId = marker?.ArtifactId ?? artifact?.Id;
+            label = !string.IsNullOrWhiteSpace(marker?.LabelEn) ? marker.LabelEn
+                : artifactId.HasValue ? await db.Set<ArtifactTranslation>().Where(t => t.ArtifactId == artifactId && t.LanguageCode == "en").Select(t => t.Name).FirstOrDefaultAsync() ?? label
+                : room?.Name ?? label;
+        }
         var floorName = room?.FloorName ?? floor?.FloorName;
         var fresh = at.HasValue && at <= Now && Now - at.Value <= LocationLifetime && (!useCheckpoint || marker != null);
         return new(museumId, at == null ? "unknown" : fresh ? "confirmed" : "last_known", at == null ? "none" : useCheckpoint ? "checkpoint_qr" : "artifact_qr",
-            at, fresh, marker?.Label ?? artifact?.Name, galleryId, room?.Name, floorId, floorName, map?.Id, map?.Revision,
+            at, fresh, label, galleryId, room?.Name, floorId, floorName, map?.Id, map?.Revision,
             marker?.Id, marker?.NodeId, marker?.X, marker?.Y, artifact?.Id, room?.BuildingName ?? floor?.BuildingName);
     }
     public async Task<object> Route(int museumId, Guid user, PresenceRouteRequest r)
@@ -204,6 +213,12 @@ public sealed class MuseumPresenceService(ApplicationDbContext db, TimeProvider 
                 throw new ExperienceException("Sơ đồ vừa thay đổi. Hãy tải lại và quét QR mới.", 409);
             try
             {
+                if (System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en") foreach (var segmentMap in maps)
+                {
+                    segmentMap.Name = segmentMap.NameEn ?? segmentMap.Name;
+                    foreach (var node in segmentMap.Nodes)
+                        if (!string.IsNullOrWhiteSpace(node.LabelEn)) node.Label = node.LabelEn;
+                }
                 var segments = IndoorGraph.RouteAcrossFloors(maps, origin.Id, current.NodeId.Value,
                     map.Id, target.Value, r.AccessibleOnly);
                 return new { MapId = map.Id, map.Revision, FromNodeId = current.NodeId, Segments = segments };

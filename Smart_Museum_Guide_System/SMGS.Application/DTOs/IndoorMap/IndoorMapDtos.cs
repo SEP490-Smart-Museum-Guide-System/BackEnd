@@ -23,6 +23,7 @@ public record StructureResult(string Layout, IReadOnlyList<Building> Buildings, 
 public record MapSummary(int Id, int? FloorId, string Name, int Revision, DateTime? PublishedAt);
 public class MapDraft
 {
+    [StringLength(200)] public string? NameEn { get; set; }
     public int Revision { get; set; }
     public List<MapNode> Nodes { get; set; } = [];
     public List<MapMarker> Markers { get; set; } = [];

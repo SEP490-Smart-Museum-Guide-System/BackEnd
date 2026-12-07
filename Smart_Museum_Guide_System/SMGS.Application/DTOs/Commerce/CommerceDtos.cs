@@ -49,7 +49,10 @@ public class RedeemKeyRequest
 }
 
 public record ProductResponse(int Id, int MuseumId, string Name, string Kind, decimal Price,
-    string Currency, int Seats, int? ValidityHours, int[] ResourceIds, bool IsActive);
+    string Currency, int Seats, int? ValidityHours, int[] ResourceIds, bool IsActive)
+{
+    public string? Benefits { get; init; }
+}
 public record OrderResponse(Guid Id, int MuseumId, string ProductName, string ProductKind, decimal Amount,
     string Currency, int Seats, int ValidityHours, DateOnly VisitDate, int[] ResourceIds, string BuyerName,
     Dictionary<string, string> BuyerDetails, string Status, DateTime CreatedAt, DateTime? PaidAt, DateTime? ExpiresAt)

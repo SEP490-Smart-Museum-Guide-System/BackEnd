@@ -15,7 +15,7 @@ public partial class CommerceService
         return await db.CommerceProducts.AsNoTracking()
             .Where(p => p.MuseumId == museumId && p.Kind == AdmissionKind && (staff.HasValue || p.IsActive))
             .OrderBy(p => p.Id)
-            .Select(p => new AdmissionOffer(p.Id, p.MuseumId, p.Name, p.Price, p.Currency, p.IsActive))
+            .Select(p => new AdmissionOffer(p.Id, p.MuseumId, !staff.HasValue && System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? p.NameEn ?? p.Name : p.Name, p.Price, p.Currency, p.IsActive))
             .ToListAsync();
     }
 

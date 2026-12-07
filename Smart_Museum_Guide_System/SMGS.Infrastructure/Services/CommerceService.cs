@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -85,7 +85,8 @@ public partial class CommerceService(ApplicationDbContext db,
     {
         if (includeInactive) await StaffAccess(museumId, staff ?? Guid.Empty, admin);
         return (await db.CommerceProducts.AsNoTracking().Where(p => p.MuseumId == museumId && p.Kind == "digital" && (includeInactive || p.IsActive))
-            .OrderBy(p => p.Id).ToListAsync()).Select(Map).ToList();
+            .OrderBy(p => p.Id).ToListAsync()).Select(p => !includeInactive && System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en"
+                ? Map(p) with { Name = p.NameEn ?? p.Name, Benefits = p.BenefitsEn ?? p.BenefitsVi } : Map(p) with { Benefits = p.BenefitsVi }).ToList();
     }
 
     public async Task<ProductResponse> ConfigureProduct(int museumId, int? id, ProductRequest r, Guid staff, bool admin)

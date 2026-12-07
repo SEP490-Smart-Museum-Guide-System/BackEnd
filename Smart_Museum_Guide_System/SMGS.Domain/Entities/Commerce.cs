@@ -13,6 +13,9 @@ public class CommerceResource
 
 public class CommerceProduct
 {
+    public string? NameEn { get; set; }
+    public string? BenefitsVi { get; set; }
+    public string? BenefitsEn { get; set; }
     public int Id { get; set; }
     public int MuseumId { get; set; }
     public string Name { get; set; } = "";

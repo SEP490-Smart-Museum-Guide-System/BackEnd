@@ -715,6 +715,9 @@ namespace SMGS.Infrastructure.Migrations
 
             modelBuilder.Entity("SMGS.Domain.Entities.Building", b =>
                 {
+                    b.Property<string>("NameEn")
+                        .HasColumnType("text");
+
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer");
@@ -926,6 +929,11 @@ namespace SMGS.Infrastructure.Migrations
 
             modelBuilder.Entity("SMGS.Domain.Entities.CommerceProduct", b =>
                 {
+                    b.Property<string>("BenefitsVi").HasColumnType("text");
+                    b.Property<string>("BenefitsEn").HasColumnType("text");
+                    b.Property<string>("NameEn")
+                        .HasColumnType("text");
+
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer");
@@ -1190,6 +1198,9 @@ namespace SMGS.Infrastructure.Migrations
 
             modelBuilder.Entity("SMGS.Domain.Entities.Floor", b =>
                 {
+                    b.Property<string>("NameEn")
+                        .HasColumnType("text");
+
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer");
@@ -1220,6 +1231,12 @@ namespace SMGS.Infrastructure.Migrations
 
             modelBuilder.Entity("SMGS.Domain.Entities.Gallery", b =>
                 {
+                    b.Property<string>("NameEn")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DescriptionEn")
+                        .HasColumnType("text");
+
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer");
@@ -1344,6 +1361,9 @@ namespace SMGS.Infrastructure.Migrations
 
             modelBuilder.Entity("SMGS.Domain.Entities.IndoorMap", b =>
                 {
+                    b.Property<string>("NameEn")
+                        .HasColumnType("text");
+
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer");
@@ -1428,6 +1448,9 @@ namespace SMGS.Infrastructure.Migrations
 
             modelBuilder.Entity("SMGS.Domain.Entities.MapMarker", b =>
                 {
+                    b.Property<string>("LabelEn")
+                        .HasColumnType("text");
+
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
@@ -1481,6 +1504,9 @@ namespace SMGS.Infrastructure.Migrations
 
             modelBuilder.Entity("SMGS.Domain.Entities.MapNode", b =>
                 {
+                    b.Property<string>("LabelEn")
+                        .HasColumnType("text");
+
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
@@ -2727,6 +2753,12 @@ namespace SMGS.Infrastructure.Migrations
 
             modelBuilder.Entity("SMGS.Domain.Entities.Topic", b =>
                 {
+                    b.Property<string>("NameEn")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DescriptionEn")
+                        .HasColumnType("text");
+
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer");
@@ -2841,6 +2873,12 @@ namespace SMGS.Infrastructure.Migrations
 
             modelBuilder.Entity("SMGS.Domain.Entities.TourVersion", b =>
                 {
+                    b.Property<string>("TitleEn")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DescriptionEn")
+                        .HasColumnType("text");
+
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer");

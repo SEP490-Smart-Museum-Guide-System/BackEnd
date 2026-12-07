@@ -21,7 +21,7 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
 
     public async Task<IReadOnlyList<TourInterest>> Interests(int museumId, CancellationToken ct) =>
         await db.Topics.AsNoTracking().Where(t => t.MuseumId == museumId && t.IsActive && t.Museum!.IsActive)
-            .OrderBy(t => t.Name).Select(t => new TourInterest(t.Id, t.Name)).ToListAsync(ct);
+            .OrderBy(t => t.Name).Select(t => new TourInterest(t.Id, System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? t.NameEn ?? t.Name : t.Name)).ToListAsync(ct);
 
     private async Task<List<PersonalTourCandidate>> Candidates(int museumId, Guid user, CancellationToken ct)
     {
@@ -32,7 +32,7 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
         if (versions.Count > 500) throw new ExperienceException("Bộ sưu tập quá lớn cho lần gợi ý này. Vui lòng liên hệ bảo tàng để dùng tour có sẵn.", 422);
         var ids = versions.Select(v => v.Content.ArtifactId).ToArray();
         var topics = await db.ArtifactTopics.AsNoTracking().Where(t => ids.Contains(t.ArtifactId) && t.Topic.IsActive)
-            .Select(t => new { t.ArtifactId, t.Topic.Name }).ToListAsync(ct);
+            .Select(t => new { t.ArtifactId, Name = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? t.Topic.NameEn ?? t.Topic.Name : t.Topic.Name }).ToListAsync(ct);
         var galleryIds = versions.Select(v => v.Content.Artifact.GalleryId).OfType<int>().Distinct().ToArray();
         var galleries = await db.Galleries.AsNoTracking().Where(g => galleryIds.Contains(g.Id)).ToDictionaryAsync(g => g.Id, ct);
         var result = new List<PersonalTourCandidate>();

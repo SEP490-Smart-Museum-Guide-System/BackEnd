@@ -64,8 +64,8 @@ public class TopicService(ApplicationDbContext db) : ITopicService
             {
                 Id = t.Id,
                 MuseumId = t.MuseumId,
-                Name = t.Name,
-                Description = t.Description,
+                Name = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? t.NameEn ?? t.Name : t.Name,
+                Description = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? t.DescriptionEn ?? t.Description : t.Description,
                 IsActive = t.IsActive,
                 ArtifactCount = t.ArtifactTopics.Count(),
                 CreatedAt = t.CreatedAt
@@ -89,8 +89,8 @@ public class TopicService(ApplicationDbContext db) : ITopicService
             {
                 Id = t.Id,
                 MuseumId = t.MuseumId,
-                Name = t.Name,
-                Description = t.Description,
+                Name = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? t.NameEn ?? t.Name : t.Name,
+                Description = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? t.DescriptionEn ?? t.Description : t.Description,
                 IsActive = t.IsActive,
                 ArtifactCount = t.ArtifactTopics.Count(),
                 CreatedAt = t.CreatedAt

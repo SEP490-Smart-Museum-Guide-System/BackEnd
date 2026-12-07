@@ -9,6 +9,8 @@ namespace SMGS.Domain.Entities;
 /// </summary>
 public class TourVersion
 {
+    public string? TitleEn { get; set; }
+    public string? DescriptionEn { get; set; }
     public int Id { get; set; }
     public int TourId { get; set; }
     public int VersionNo { get; set; }

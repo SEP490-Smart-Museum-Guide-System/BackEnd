@@ -27,6 +27,7 @@ public static class IndoorGraph
         {
             if (n is null) throw new IndoorMapException("Điểm dẫn đường không hợp lệ.");
             Check(n.Id, n.Label, n.X, n.Y);
+            if (n.LabelEn?.Length > 200) throw new IndoorMapException("Tên tiếng Anh dài tối đa 200 ký tự.");
             if (!NodeTypes.Contains(n.Type)) throw new IndoorMapException("Loại điểm dẫn đường không hợp lệ.");
         }
         var connectors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -41,6 +42,7 @@ public static class IndoorGraph
         {
             if (m is null) throw new IndoorMapException("Điểm đánh dấu không hợp lệ.");
             Check(m.Id, m.Label, m.X, m.Y);
+            if (m.LabelEn?.Length > 200) throw new IndoorMapException("Tên tiếng Anh dài tối đa 200 ký tự.");
             if (m.Type == "qr") throw new IndoorMapException("QR chỉ thuộc hiện vật. Hãy đổi điểm QR riêng sang hiện vật hoặc loại điểm phù hợp trước khi lưu/xuất bản.");
             if (!MarkerTypes.Contains(m.Type) || (m.NodeId.HasValue && !nodes.ContainsKey(m.NodeId.Value)))
                 throw new IndoorMapException("Loại điểm hoặc điểm dẫn đường liên kết không hợp lệ.");
