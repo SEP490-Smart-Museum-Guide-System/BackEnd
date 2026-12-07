@@ -434,10 +434,10 @@ public class TourService(
                     foreach (var ver in t.Versions)
                     {
                         ver.ActiveVisitorCount = visitStats
-                            .Where(s => (s.TourVersionId == ver.Id || (s.TourVersionId == null && s.TourId == t.Id)) && s.Status == VisitStatus.InProgress)
+                            .Where(s => (s.TourVersionId == ver.Id || (s.TourVersionId == null && ver.VersionNo == 1 && s.TourId == t.Id)) && s.Status == VisitStatus.InProgress)
                             .Sum(s => s.Count);
                         ver.CompletedVisitCount = visitStats
-                            .Where(s => (s.TourVersionId == ver.Id || (s.TourVersionId == null && s.TourId == t.Id)) && s.Status == VisitStatus.Completed)
+                            .Where(s => (s.TourVersionId == ver.Id || (s.TourVersionId == null && ver.VersionNo == 1 && s.TourId == t.Id)) && s.Status == VisitStatus.Completed)
                             .Sum(s => s.Count);
                     }
                 }
@@ -1497,8 +1497,8 @@ public class TourService(
             : await db.Visits
                 .AsNoTracking()
                 .Where(v => v.TourId != null && tourIds.Contains(v.TourId.Value))
-                .GroupBy(v => new { v.TourId, v.Status })
-                .Select(g => new { TourId = g.Key.TourId!.Value, g.Key.Status, Count = g.Count() })
+                .GroupBy(v => new { v.TourId, v.TourVersionId, v.Status })
+                .Select(g => new { TourId = g.Key.TourId!.Value, g.Key.TourVersionId, g.Key.Status, Count = g.Count() })
                 .ToListAsync();
 
         return versions
@@ -1509,10 +1509,10 @@ public class TourService(
                     : (0, string.Empty);
 
                 var activeCount = visitStats
-                    .Where(s => s.TourId == v.TourId && s.Status == VisitStatus.InProgress)
+                    .Where(s => (s.TourVersionId == v.Id || (s.TourVersionId == null && v.VersionNo == 1 && s.TourId == v.TourId)) && s.Status == VisitStatus.InProgress)
                     .Sum(s => s.Count);
                 var completedCount = visitStats
-                    .Where(s => s.TourId == v.TourId && s.Status == VisitStatus.Completed)
+                    .Where(s => (s.TourVersionId == v.Id || (s.TourVersionId == null && v.VersionNo == 1 && s.TourId == v.TourId)) && s.Status == VisitStatus.Completed)
                     .Sum(s => s.Count);
 
                 var stops = v.Items
