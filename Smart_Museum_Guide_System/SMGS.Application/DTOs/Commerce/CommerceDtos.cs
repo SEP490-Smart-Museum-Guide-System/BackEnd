@@ -30,6 +30,8 @@ public class OrderRequest
     [Required] public Guid? CheckoutRequestId { get; set; }
     [Range(1, int.MaxValue)] public int ProductId { get; set; }
     public DateOnly VisitDate { get; set; }
+    // Optional: custom group size when no listed package fits. Price = (product price / product seats) * CustomSeats.
+    [Range(1, 1000)] public int? CustomSeats { get; set; }
     [Required, StringLength(200, MinimumLength = 1)] public string BuyerName { get; set; } = "";
     // Business-defined invoice fields, preserved as a snapshot without claiming a legal e-invoice schema.
     public Dictionary<string, string> BuyerDetails { get; set; } = [];

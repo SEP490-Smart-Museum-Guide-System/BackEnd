@@ -120,6 +120,7 @@ public partial class CommerceService(ApplicationDbContext db,
             Quantity = quantity,
             DigitalProductId = digitalProductId,
             r.VisitDate,
+            r.CustomSeats,
             r.VoucherId,
             BuyerName = r.BuyerName?.Trim(),
             BuyerDetails = r.BuyerDetails?.OrderBy(x => x.Key, StringComparer.Ordinal)
@@ -166,13 +167,27 @@ public partial class CommerceService(ApplicationDbContext db,
         if (r.VisitDate < LocalToday() || r.VisitDate > LocalToday().AddYears(1)) throw new CommerceException("Ngày tham quan phải từ hôm nay đến tối đa 1 năm tới.");
         EnsureBookingUsable(r.VisitDate, quantity.HasValue ? Math.Min(24, p.ValidityHours.Value) : p.ValidityHours.Value);
         if (!await db.Museums.AnyAsync(m => m.Id == p.MuseumId && m.IsActive)) throw new CommerceException("Bảo tàng ngừng hoạt động.", 409);
+        var seats = p.Kind == "digital" ? p.Seats : quantity!.Value;
         var digitalAmount = p.Kind == "digital" ? p.Price : 0m;
+        if (r.CustomSeats is int customSeats)
+        {
+            if (quantity.HasValue || p.Kind != "digital" || p.Seats < 1)
+                throw new CommerceException("Không hỗ trợ số lượng tùy chỉnh cho đơn này.");
+            seats = customSeats;
+            digitalAmount = Math.Round(p.Price / p.Seats * customSeats, 0, MidpointRounding.AwayFromZero);
+        }
         // A transaction plus the database unique index makes concurrent retries converge on one order.
         await using var checkoutTransaction = await db.Database.BeginTransactionAsync();
         if (await ReplayCheckout(buyer, checkoutRequestId, requestHash) is { } transactionReplay)
         {
             await checkoutTransaction.RollbackAsync();
             return transactionReplay;
+        }
+        if (await db.PurchaseOrders.AsNoTracking().AnyAsync(x => x.BuyerId == buyer && x.ProductId == p.Id
+                && x.VisitDate == r.VisitDate && x.Status == "paid" && x.CancelledAt == null && x.DigitalCancelledAt == null))
+        {
+            await checkoutTransaction.RollbackAsync();
+            throw new CommerceException("Bạn đã đặt và thanh toán gói này cho ngày tham quan đã chọn.", 409);
         }
         RedeemedVoucher? voucher = null;
         if (r.VoucherId is long voucherId)
@@ -199,7 +214,7 @@ public partial class CommerceService(ApplicationDbContext db,
         var o = new PurchaseOrder { BuyerId = buyer, MuseumId = p.MuseumId, ProductId = p.Id, ProductName = p.Name,
             ProductKind = digitalProductId.HasValue ? CombinedKind : p.Kind,
             Amount = ticketAmount + digitalAmount, Currency = p.Currency,
-            Seats = p.Kind == "digital" ? p.Seats : quantity!.Value, ValidityHours = p.ValidityHours.Value,
+            Seats = seats, ValidityHours = p.ValidityHours.Value,
             VisitDate = r.VisitDate, ResourceIdsJson = p.ResourceIdsJson,
             BuyerName = r.BuyerName.Trim(), BuyerDetailsJson = JsonSerializer.Serialize(r.BuyerDetails),
             CheckoutRequestId = checkoutRequestId, CheckoutRequestHash = requestHash };
