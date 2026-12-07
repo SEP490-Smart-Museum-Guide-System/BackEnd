@@ -42,7 +42,19 @@ public class LocalStaffAiModel(HttpClient http, IOptionsMonitor<GuideModelOption
                 throw new GuideException(detail ?? "Hàng đợi AI chưa trả kết quả hợp lệ. Vui lòng thử lại sau.", 502);
             }
             if (response.StatusCode == HttpStatusCode.GatewayTimeout) throw new GuideException("Model phản hồi chậm. Vui lòng thử lại.", 504);
-            if (!response.IsSuccessStatusCode) throw new GuideException("Model local chưa sẵn sàng. Vui lòng thử lại.");
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                throw new GuideException("AI Space từ chối xác thực (HTTP 401/403). Hãy kiểm tra khóa dịch vụ giữa cấu hình BE và Hugging Face Secrets.", 503);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                throw new GuideException("Không tìm thấy endpoint tạo nội dung trên AI Space (HTTP 404). Hãy kiểm tra BaseUrl và phiên bản Space.", 503);
+            if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+            {
+                var detail = await ReadSafeDetail(response, cancellationToken);
+                throw new GuideException(detail is null
+                    ? "AI Space hiện chưa sẵn sàng (HTTP 503). Hãy kiểm tra trạng thái Space và cấu hình Secrets."
+                    : $"AI Space hiện chưa sẵn sàng: {detail}", 503);
+            }
+            if (!response.IsSuccessStatusCode)
+                throw new GuideException($"AI Space trả lỗi HTTP {(int)response.StatusCode}. Hãy kiểm tra trạng thái Space và cấu hình dịch vụ.", 503);
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
             return document.RootElement.Clone();
         }
