@@ -53,6 +53,11 @@ public interface IComplaintRepository
     Task<IReadOnlyDictionary<Guid, string>> GetUserNamesAsync(IEnumerable<Guid> userIds) =>
         Task.FromResult<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>());
 
+    Task<IReadOnlyDictionary<int, (int MuseumId, string MuseumName)>> GetComplaintMuseumsAsync(
+        IEnumerable<Complaint> complaints) =>
+        Task.FromResult<IReadOnlyDictionary<int, (int MuseumId, string MuseumName)>>(
+            new Dictionary<int, (int MuseumId, string MuseumName)>());
+
     /// <summary>
     /// Kiểm tra hợp lệ khi khách gửi yêu cầu hoàn tiền đơn hàng (đã thanh toán, chưa hủy/hoàn, chưa sử dụng, còn >= 2 ngày, không trùng đơn đang mở).
     /// Trả về null nếu hợp lệ hoặc không phải yêu cầu hoàn tiền.

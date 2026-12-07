@@ -47,13 +47,18 @@ public class ComplaintService(
         if (!created.StatusHistories.Contains(initialHistory))
             created.StatusHistories.Add(initialHistory);
 
+        var mapped = await MapWithUserAsync(created);
+
         if (notifications is not null)
         {
+            var museumSuffix = string.IsNullOrWhiteSpace(mapped.MuseumName)
+                ? string.Empty
+                : $" tại {mapped.MuseumName}";
             var (notifTitle, notifBody, actionUrl) = category switch
             {
                 "refund" => (
                     $"Yêu cầu hoàn tiền mới: {created.Subject}",
-                    $"Khách tham quan vừa gửi yêu cầu hoàn tiền cho đơn hàng: \"{created.Subject}\".",
+                    $"Khách tham quan vừa gửi yêu cầu hoàn tiền cho đơn hàng{museumSuffix}: \"{created.Subject}\".",
                     "/refunds"),
                 "technical" => (
                     $"Báo lỗi kỹ thuật / AI mới: {created.Subject}",
@@ -75,7 +80,7 @@ public class ComplaintService(
                 actionUrl);
         }
 
-        return ResponseDto<ComplaintResponseDto>.Success(await MapWithUserAsync(created), "Đã gửi yêu cầu hỗ trợ.", 201);
+        return ResponseDto<ComplaintResponseDto>.Success(mapped, "Đã gửi yêu cầu hỗ trợ.", 201);
     }
 
     public async Task<ResponseDto<PaginatedResponseDto<ComplaintResponseDto>>> GetMineAsync(
@@ -262,33 +267,48 @@ public class ComplaintService(
     private async Task<ComplaintResponseDto> MapWithUserAsync(Complaint c)
     {
         var names = await complaintRepo.GetUserNamesAsync([c.VisitorId]);
-        return MapToDto(c, names);
+        var museums = await complaintRepo.GetComplaintMuseumsAsync([c]);
+        return MapToDto(c, names, museums);
     }
 
     private async Task<ResponseDto<PaginatedResponseDto<ComplaintResponseDto>>> PagedAsync(
         IList<Complaint> items, int total, int page, int pageSize)
     {
         var names = await complaintRepo.GetUserNamesAsync(items.Select(i => i.VisitorId));
+        var museums = await complaintRepo.GetComplaintMuseumsAsync(items);
         return ResponseDto<PaginatedResponseDto<ComplaintResponseDto>>.Success(new()
         {
-            Items = items.Select(i => MapToDto(i, names)).ToList(),
+            Items = items.Select(i => MapToDto(i, names, museums)).ToList(),
             Page = page,
             PageSize = pageSize,
             TotalCount = total
         });
     }
 
-    private static ComplaintResponseDto MapToDto(Complaint c, IReadOnlyDictionary<Guid, string>? names = null)
+    private static ComplaintResponseDto MapToDto(
+        Complaint c,
+        IReadOnlyDictionary<Guid, string>? names = null,
+        IReadOnlyDictionary<int, (int MuseumId, string MuseumName)>? museums = null)
     {
         string? visitorName = null;
         if (names is not null && names.TryGetValue(c.VisitorId, out var resolvedName) && !string.IsNullOrWhiteSpace(resolvedName))
             visitorName = resolvedName;
+
+        int? museumId = null;
+        string? museumName = null;
+        if (museums is not null && museums.TryGetValue(c.Id, out var museum))
+        {
+            museumId = museum.MuseumId;
+            museumName = museum.MuseumName;
+        }
 
         return new()
         {
             Id = c.Id,
             VisitorId = c.VisitorId,
             VisitorName = visitorName,
+            MuseumId = museumId,
+            MuseumName = museumName,
             Subject = c.Subject,
             Body = c.Body,
             Status = c.Status,
