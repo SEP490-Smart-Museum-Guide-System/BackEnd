@@ -28,7 +28,19 @@ public class LocalStaffAiModel(HttpClient http, IOptionsMonitor<GuideModelOption
                 var detail = await ReadSafeDetail(response, cancellationToken);
                 throw new GuideException(detail ?? "Dịch vụ AI không chấp nhận dữ liệu yêu cầu. Nếu lỗi lặp lại, hãy báo quản trị viên kiểm tra kết nối AI.", 422);
             }
-            if (response.StatusCode == HttpStatusCode.BadGateway) throw new GuideException("AI chưa tạo được bản nháp đủ căn cứ. Hãy bổ sung tư liệu và tạo lại.", 502);
+            if (response.StatusCode == HttpStatusCode.BadGateway)
+            {
+                var errorCode = response.Headers.TryGetValues("X-AI-Error-Code", out var codes)
+                    ? codes.FirstOrDefault()
+                    : null;
+                var detail = await ReadSafeDetail(response, cancellationToken);
+                // A rejected model draft is a content/validation result, not a
+                // connection failure. Do not make the browser retry the same
+                // rejected prompt as though the Space were temporarily offline.
+                if (string.Equals(errorCode, "MODEL_DRAFT_REJECTED", StringComparison.Ordinal))
+                    throw new GuideException(detail ?? "Model chưa trả bản nháp đúng cấu trúc và trích dẫn. Hãy kiểm tra tư liệu rồi tạo lại.", 422);
+                throw new GuideException(detail ?? "Hàng đợi AI chưa trả kết quả hợp lệ. Vui lòng thử lại sau.", 502);
+            }
             if (response.StatusCode == HttpStatusCode.GatewayTimeout) throw new GuideException("Model phản hồi chậm. Vui lòng thử lại.", 504);
             if (!response.IsSuccessStatusCode) throw new GuideException("Model local chưa sẵn sàng. Vui lòng thử lại.");
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
