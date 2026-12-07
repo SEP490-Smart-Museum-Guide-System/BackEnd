@@ -172,7 +172,7 @@ public partial class CommerceService(ApplicationDbContext db,
         var digitalAmount = p.Kind == "digital" ? p.Price : 0m;
         if (r.CustomSeats is int customSeats)
         {
-            if (quantity.HasValue || p.Kind != "digital" || p.Seats < 1)
+            if ((quantity.HasValue && !digitalProductId.HasValue) || p.Kind != "digital" || p.Seats < 1)
                 throw new CommerceException("Không hỗ trợ số lượng tùy chỉnh cho đơn này.");
             seats = customSeats;
             digitalAmount = Math.Round(p.Price / p.Seats * customSeats, 0, MidpointRounding.AwayFromZero);
@@ -463,6 +463,7 @@ public partial class CommerceService(ApplicationDbContext db,
         var id = await db.PurchaseOrders.Where(o => o.GroupKeyHash == hash).Select(o => (Guid?)o.Id).SingleOrDefaultAsync()
             ?? throw new CommerceException("Key không hợp lệ.", 404);
         await using var tx = await db.Database.BeginTransactionAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({user.ToString()}, 0))");
         var o = await LockOrder(id);
         if (o.DigitalCancelledAt.HasValue) throw new CommerceException("Gói số đã hủy.", 409);
         if (o.GroupKeyHash != hash) throw new CommerceException("Key đã được thay đổi.", 409);
@@ -478,6 +479,21 @@ public partial class CommerceService(ApplicationDbContext db,
                 throw new CommerceException("Pass đã hết hạn.", 403);
             return existing;
         }
+        var hasSameDayPass = await (
+            from p in db.MuseumPasses.AsNoTracking()
+            join otherOrder in db.PurchaseOrders.AsNoTracking() on p.OrderId equals otherOrder.Id
+            where p.UserId == user
+                && p.OrderId != id
+                && p.RevokedAt.HasValue && p.RevokedAt.Value > DateTime.UtcNow
+                && otherOrder.MuseumId == o.MuseumId
+                && otherOrder.VisitDate == o.VisitDate
+                && otherOrder.Status == "paid"
+                && otherOrder.CancelledAt == null
+                && otherOrder.DigitalCancelledAt == null
+            select p.Id
+        ).AnyAsync();
+        if (hasSameDayPass)
+            throw new CommerceException("Bạn đã có gói dịch vụ số tại bảo tàng này cho ngày tham quan đã chọn.", 409);
         if (await db.MuseumPasses.CountAsync(p => p.OrderId == id) >= o.Seats) throw new CommerceException("Key đã hết lượt nhận.", 409);
         var pass = new MuseumPass { OrderId = id, UserId = user, ClaimedAt = scheduledAt, RevokedAt = validUntil }; db.MuseumPasses.Add(pass);
         await db.SaveChangesAsync(); await tx.CommitAsync(); return pass;

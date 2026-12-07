@@ -165,6 +165,45 @@ try
         components = await Run(s => s.AdmissionDetails(digitalOrder.Id, owner));
         Check(digitalOrder.Amount == 50000 && components.TicketAmount == 50000 && components.DigitalAmount == 0,
             "Fixed digital discount is capped at the service subtotal and never reduces ticket money.");
+        var customCombo = new AdmissionOrderRequest
+        {
+            ProductId = admission.Id, Quantity = 2, DigitalProductId = product.Id, CustomSeats = 6,
+            BuyerName = "Custom Combo Buyer", VisitDate = visitDate, CheckoutRequestId = Guid.NewGuid()
+        };
+        var customComboOrder = await Run(s => s.CreateAdmissionOrder(museum.Id, customCombo, owner));
+        var customComboDetails = await Run(s => s.AdmissionDetails(customComboOrder.Id, owner));
+        Check(customComboOrder.Seats == 6 && customComboDetails.TicketAmount == 100000 && customComboDetails.DigitalAmount == 200,
+            "Combined admission order supports custom digital seats and computes unit-priced digital subtotal.");
+        var customAdmissionOnly = new AdmissionOrderRequest
+        {
+            ProductId = admission.Id, Quantity = 2, CustomSeats = 6,
+            BuyerName = "Admission Only", VisitDate = visitDate, CheckoutRequestId = Guid.NewGuid()
+        };
+        await Fails(() => Run(s => s.CreateAdmissionOrder(museum.Id, customAdmissionOnly, owner)), 400);
+        var pairProduct = await Run(s => s.ConfigureProduct(museum.Id, null, new() { Name = "Pair digital", Price = 70000,
+            Seats = 2, ValidityHours = 24, ResourceIds = [digital.Id], IsActive = true }, staff, false));
+        var soloProduct = await Run(s => s.ConfigureProduct(museum.Id, null, new() { Name = "Solo digital", Price = 35000,
+            Seats = 1, ValidityHours = 24, ResourceIds = [digital.Id], IsActive = true }, staff, false));
+        setup.WalletTransactions.AddRange(
+            new WalletTransaction { UserId = owner, Amount = 100000, Currency = "VND", Type = "refund", Description = "seed A" },
+            new WalletTransaction { UserId = members[0], Amount = 100000, Currency = "VND", Type = "refund", Description = "seed B" });
+        await setup.SaveChangesAsync();
+        var orderA = await Run(s => s.CreateOrder(new() { ProductId = pairProduct.Id, VisitDate = visitDate,
+            BuyerName = "Friend A", CheckoutRequestId = Guid.NewGuid() }, owner));
+        await Run(s => s.PayWithWallet(orderA.Id, owner));
+        var orderB = await Run(s => s.CreateOrder(new() { ProductId = soloProduct.Id, VisitDate = visitDate,
+            BuyerName = "Friend B", CheckoutRequestId = Guid.NewGuid() }, members[0]));
+        await Run(s => s.PayWithWallet(orderB.Id, members[0]));
+        var keyA = await Run(s => s.IssueGroupKey(orderA.Id, owner));
+        Check(keyA.RemainingClaims == 1, "2-person order starts with 1 remaining claim for sharing.");
+        await Fails(() => Run(s => s.Redeem(keyA.Key, members[0])), 409);
+        Check(await setup.MuseumPasses.CountAsync(p => p.OrderId == orderA.Id) == 1,
+            "Rejected duplicate-day redeem does not consume Friend A's group key slot.");
+        Check(await setup.MuseumPasses.CountAsync(p => p.UserId == members[0]) == 1,
+            "Friend B keeps only their own pass and does not receive a pass from Friend A's key.");
+        await Run(s => s.Redeem(keyA.Key, members[1]));
+        Check(await setup.MuseumPasses.CountAsync(p => p.OrderId == orderA.Id) == 2,
+            "Friend C without an existing same-day pass can still claim the remaining slot.");
         var clock = new VoucherClock(new DateTimeOffset(2027, 1, 31, 16, 59, 59, TimeSpan.Zero));
         var timed = new VoucherService(setup, clock);
         var limited = await timed.Save(null, new("Timed", "ticket", museum.Id, "fixed", 10, 1, true, new(2027, 1, 31), 30));
