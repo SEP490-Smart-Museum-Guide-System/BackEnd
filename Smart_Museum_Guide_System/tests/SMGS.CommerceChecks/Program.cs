@@ -165,6 +165,25 @@ try
         components = await Run(s => s.AdmissionDetails(digitalOrder.Id, owner));
         Check(digitalOrder.Amount == 50000 && components.TicketAmount == 50000 && components.DigitalAmount == 0,
             "Fixed digital discount is capped at the service subtotal and never reduces ticket money.");
+        var clock = new VoucherClock(new DateTimeOffset(2027, 1, 31, 16, 59, 59, TimeSpan.Zero));
+        var timed = new VoucherService(setup, clock);
+        var limited = await timed.Save(null, new("Timed", "ticket", museum.Id, "fixed", 10, 1, true, new(2027, 1, 31), 30));
+        setup.Add(new PointTransaction { UserId = stranger, Points = 2, Reason = "test", RefType = "test", RefId = 2, CreatedAt = DateTime.UtcNow });
+        await setup.SaveChangesAsync();
+        var lastRequest = Guid.NewGuid();
+        var issued = await timed.Redeem(limited.Id, lastRequest, stranger);
+        Check(issued.ExpiresAt == clock.Now.UtcDateTime.AddDays(30), "Redemption grants the full validity period.");
+        clock.Now = clock.Now.AddSeconds(1);
+        Check(!(await timed.List(false)).Any(o => o.Id == limited.Id), "Offer closes at midnight in Vietnam.");
+        await Fails(() => timed.Redeem(limited.Id, Guid.NewGuid(), stranger), 409);
+        Check((await timed.Redeem(limited.Id, lastRequest, stranger)).Id == issued.Id, "Retry survives closing time.");
+        Check(ticketVoucher.ExpiresAt == null, "Legacy voucher has no retroactive expiry.");
+        clock.Now = new DateTimeOffset(issued.ExpiresAt!.Value);
+        combined.VisitDate = DateOnly.FromDateTime(clock.Now.UtcDateTime.AddDays(2));
+        combined.VoucherId = issued.Id;
+        combined.CheckoutRequestId = Guid.NewGuid();
+        await using var expiredCheckout = Open();
+        await Fails(() => new CommerceService(expiredCheckout, timeProvider: clock).CreateAdmissionOrder(museum.Id, combined, stranger), 409);
         Console.WriteLine("Voucher integration checks passed.");
         return;
     }
@@ -264,5 +283,11 @@ finally
 {
     // Only the randomly named schema created above is removed.
     await setup.Database.ExecuteSqlRawAsync(dropSchemaSql);
+}
+
+sealed class VoucherClock(DateTimeOffset now) : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = now;
+    public override DateTimeOffset GetUtcNow() => Now;
 }
 

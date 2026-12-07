@@ -5,11 +5,18 @@ using SMGS.Infrastructure.Data;
 
 namespace SMGS.Infrastructure.Services;
 
-public class VoucherService(ApplicationDbContext db)
+public class VoucherService(ApplicationDbContext db, TimeProvider? clock = null)
 {
-    public async Task<IReadOnlyList<VoucherOffer>> List(bool includeInactive) =>
-        await db.Set<VoucherOffer>().AsNoTracking().Where(v => includeInactive || v.IsActive)
+    private DateTime UtcNow => (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+    private static DateOnly VietnamDate(DateTime utc) => DateOnly.FromDateTime(utc.AddHours(7));
+
+    public async Task<IReadOnlyList<VoucherOffer>> List(bool includeInactive)
+    {
+        var today = VietnamDate(UtcNow);
+        return await db.Set<VoucherOffer>().AsNoTracking().Where(v => includeInactive || (v.IsActive && (v.RedeemThrough == null || v.RedeemThrough >= today)))
             .OrderByDescending(v => v.Id).ToListAsync();
+
+    }
 
     public async Task<IReadOnlyList<RedeemedVoucher>> Mine(Guid user) =>
         await db.Set<RedeemedVoucher>().AsNoTracking().Where(v => v.UserId == user && v.OrderId == null)
@@ -23,6 +30,8 @@ public class VoucherService(ApplicationDbContext db)
             (request.DiscountType == "percent" && request.DiscountValue > 100) ||
             request.Target is not ("ticket" or "digital"))
             throw new CommerceException("Tên, số điểm hoặc mức giảm của voucher không hợp lệ.");
+        if (request.ValidDays is <= 0 or > 3650)
+            throw new CommerceException("Thời hạn sử dụng phải từ 1 đến 3650 ngày.");
         if (request.Target == "ticket")
         {
             if (request.MuseumId is not int museum || !await db.Museums.AnyAsync(m => m.Id == museum))
@@ -40,6 +49,8 @@ public class VoucherService(ApplicationDbContext db)
         offer.DiscountType = request.DiscountType;
         offer.DiscountValue = request.DiscountValue;
         offer.PointsCost = request.PointsCost;
+        offer.RedeemThrough = request.RedeemThrough ?? offer.RedeemThrough;
+        offer.ValidDays = request.ValidDays ?? offer.ValidDays;
         offer.IsActive = request.IsActive;
         if (!id.HasValue) db.Add(offer);
         await db.SaveChangesAsync();
@@ -56,10 +67,14 @@ public class VoucherService(ApplicationDbContext db)
             return previous.OfferId == id ? previous : throw new CommerceException("Mã yêu cầu đã được dùng cho voucher khác.", 409);
         var offer = await db.Set<VoucherOffer>().AsNoTracking().SingleOrDefaultAsync(v => v.Id == id && v.IsActive)
             ?? throw new CommerceException("Voucher hiện không còn cho phép đổi.", 404);
+        var now = UtcNow;
+        if (offer.RedeemThrough is DateOnly lastDay && VietnamDate(now) > lastDay)
+            throw new CommerceException("Voucher đã hết hạn đổi điểm.", 409);
         var balance = await db.Set<PointTransaction>().Where(p => p.UserId == user).SumAsync(p => (long)p.Points);
         if (balance < offer.PointsCost) throw new CommerceException("Bạn chưa đủ điểm để đổi voucher.", 409);
         var voucher = new RedeemedVoucher
         {
+            ExpiresAt = offer.ValidDays is int days ? now.AddDays(days) : null,
             OfferId = id, UserId = user, RequestId = requestId, Name = offer.Name, Target = offer.Target,
             MuseumId = offer.MuseumId, DiscountType = offer.DiscountType,
             DiscountValue = offer.DiscountValue, PointsCost = offer.PointsCost
@@ -69,7 +84,7 @@ public class VoucherService(ApplicationDbContext db)
         db.Add(new PointTransaction
         {
             UserId = user, Reason = "voucher_redeemed", RefType = "voucher", RefId = voucher.Id,
-            Points = -voucher.PointsCost, CreatedAt = DateTime.UtcNow
+            Points = -voucher.PointsCost, CreatedAt = now
         });
         await db.SaveChangesAsync();
         await tx.CommitAsync();

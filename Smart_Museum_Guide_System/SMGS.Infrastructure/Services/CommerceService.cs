@@ -208,6 +208,8 @@ public partial class CommerceService(ApplicationDbContext db,
                 }
                 throw new CommerceException("Voucher đã được dùng cho một đơn hàng.", 409);
             }
+            if (voucher.ExpiresAt <= (timeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime)
+                throw new CommerceException("Voucher đã hết hạn sử dụng.", 409);
             voucher.DiscountAmount = VoucherService.Discount(voucher, p.MuseumId, p.Currency, ticketAmount, digitalAmount);
             if (voucher.Target == "ticket") ticketAmount -= voucher.DiscountAmount;
             else digitalAmount -= voucher.DiscountAmount;

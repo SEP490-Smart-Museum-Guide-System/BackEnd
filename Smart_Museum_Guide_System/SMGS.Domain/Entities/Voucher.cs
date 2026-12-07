@@ -9,6 +9,8 @@ public class VoucherOffer
     public string DiscountType { get; set; } = "";
     public int DiscountValue { get; set; }
     public int PointsCost { get; set; }
+    public DateOnly? RedeemThrough { get; set; }
+    public int? ValidDays { get; set; }
     public bool IsActive { get; set; }
 }
 
@@ -24,6 +26,7 @@ public class RedeemedVoucher
     public string DiscountType { get; set; } = "";
     public int DiscountValue { get; set; }
     public int PointsCost { get; set; }
+    public DateTime? ExpiresAt { get; set; }
     public Guid? OrderId { get; set; }
     public Guid? CheckoutRequestId { get; set; }
     public decimal DiscountAmount { get; set; }

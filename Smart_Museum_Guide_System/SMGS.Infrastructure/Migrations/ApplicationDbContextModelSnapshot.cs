@@ -2538,6 +2538,9 @@ namespace SMGS.Infrastructure.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("OfferId");
@@ -3205,6 +3208,12 @@ namespace SMGS.Infrastructure.Migrations
                     b.Property<string>("Target")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<DateOnly?>("RedeemThrough")
+                        .HasColumnType("date");
+
+                    b.Property<int?>("ValidDays")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 
