@@ -104,8 +104,9 @@ public static class DependencyInjection
             client.MaxResponseContentBufferSize = 256 * 1024;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddOptions<GuideModelOptions>().Bind(configuration.GetSection(GuideModelOptions.SectionName));
-        services.AddOptions<GuideModelOptions>("StaffAi").Bind(configuration.GetSection(
-            configuration.GetSection("StaffAi").Exists() ? "StaffAi" : GuideModelOptions.SectionName));
+        services.AddOptions<GuideModelOptions>("StaffAi")
+            .Configure(options => options.BaseUrl = "https://trungnam1644-smgs-ai-quiz.hf.space/")
+            .Bind(configuration.GetSection("StaffAi"));
         services.AddHttpClient<IArtifactGuideModel, LocalArtifactGuideModel>(client =>
         {
             client.Timeout = TimeSpan.FromSeconds(55);

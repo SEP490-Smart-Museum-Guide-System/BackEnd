@@ -12,9 +12,13 @@ public class LocalStaffAiModel(HttpClient http, IOptionsMonitor<GuideModelOption
     public async Task<JsonElement> GenerateAsync(StaffAiModelRequest data, CancellationToken cancellationToken = default)
     {
         var config = options.Get("StaffAi");
-        if (!config.Enabled || string.IsNullOrWhiteSpace(config.ServiceKey) || !Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var uri)
+        if (!config.Enabled || string.IsNullOrWhiteSpace(config.ServiceKey))
+            throw new GuideException("AI tạo nội dung chưa được cấu hình riêng. Cần đặt StaffAi__Enabled=true và StaffAi__ServiceKey cho Space quiz.");
+        if (!Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var uri)
             || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0 || uri.AbsolutePath != "/")
-            throw new GuideException("Model AI local chưa được kết nối. Chưa tạo bản nháp nào.");
+            throw new GuideException("StaffAi__BaseUrl không hợp lệ. Hãy trỏ tới URL ứng dụng của Space quiz.");
+        if (uri.Host.EndsWith("-smgs-ai-guide.hf.space", StringComparison.OrdinalIgnoreCase))
+            throw new GuideException("StaffAi__BaseUrl đang trỏ tới Space chatbot. Quiz phải dùng https://trungnam1644-smgs-ai-quiz.hf.space/.");
         var path = data.Mode == "quiz" && data.Count > 1 ? "api/v1/studio/quiz-sets" : "api/v1/studio/drafts";
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(uri, path));
         request.Headers.Add("X-Service-Key", config.ServiceKey);
@@ -22,7 +26,11 @@ public class LocalStaffAiModel(HttpClient http, IOptionsMonitor<GuideModelOption
         try
         {
             using var response = await http.SendAsync(request, cancellationToken);
-            if (response.StatusCode == HttpStatusCode.TooManyRequests) throw new GuideException("AI đang bận. Hãy thử lại sau.", 429);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                var detail = await ReadSafeDetail(response, cancellationToken);
+                throw new GuideException(detail ?? "AI đang bận. Vui lòng chờ lượt hiện tại hoàn tất rồi thử lại.", 429);
+            }
             if ((int)response.StatusCode == 422)
             {
                 var detail = await ReadSafeDetail(response, cancellationToken);
