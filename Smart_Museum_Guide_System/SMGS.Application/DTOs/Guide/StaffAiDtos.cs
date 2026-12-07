@@ -1,7 +1,15 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace SMGS.Application.DTOs.Guide;
+
+public record StaffAiSourceQuestion(
+    string Question,
+    string[] Options,
+    int CorrectIndex,
+    string Explanation,
+    string EvidenceQuote);
 
 public class StaffAiRequest
 {
@@ -13,9 +21,21 @@ public class StaffAiRequest
     [RegularExpression("^(easy|medium|hard)$")] public string Difficulty { get; set; } = "medium";
     public int Count { get; set; } = 1;
     [MaxLength(5)] public string[] ExcludeQuestions { get; set; } = [];
+    [MaxLength(5)] public StaffAiSourceQuestion[]? SourceQuestions { get; set; }
 }
 
 public record StaffAiSource(int ArtifactId, string ArtifactName, int? ContentVersionId, int? VersionNo, string Text);
 public record StaffAiResult(int ArtifactId, string Mode, string LanguageCode, bool IsDraft, StaffAiSource Source, JsonElement Draft);
-public record StaffAiModelRequest(int ArtifactId, string ArtifactName, string SourceText, string Mode,
-    string Audience, string Tone, string Difficulty, string[] ExcludeQuestions, string LanguageCode = "vi", int Count = 1);
+public record StaffAiModelRequest(
+    int ArtifactId,
+    string ArtifactName,
+    string SourceText,
+    string Mode,
+    string Audience,
+    string Tone,
+    string Difficulty,
+    string[] ExcludeQuestions,
+    string LanguageCode = "vi",
+    int Count = 1,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    StaffAiSourceQuestion[]? SourceQuestions = null);

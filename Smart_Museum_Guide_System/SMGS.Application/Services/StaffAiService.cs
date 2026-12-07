@@ -17,8 +17,12 @@ public class StaffAiService(IStaffAiSource source, IStaffAiModel model, IAiMonit
             || r.Audience is not ("children" or "general" or "scholar") || r.Tone is not ("vivid" or "inspiring" or "academic")
             || r.Difficulty is not ("easy" or "medium" or "hard") || r.ExcludeQuestions is null || r.ExcludeQuestions.Length > 5
             || (r.Mode == "quiz" ? r.Count is not (1 or 3 or 5) : r.Count != 1)
-            || r.ExcludeQuestions.Any(q => string.IsNullOrWhiteSpace(q) || q.Length > 1000))
+            || r.ExcludeQuestions.Any(q => string.IsNullOrWhiteSpace(q) || q.Length > 1000)
+            || !AreSourceQuestionsValid(r.SourceQuestions))
             return ResponseDto<StaffAiResult>.Fail("Cấu hình tạo bản nháp không hợp lệ.");
+        var sourceQuestions = r.Mode == "quiz" && r.LanguageCode == "en" && r.SourceQuestions is { Length: > 0 }
+            ? r.SourceQuestions
+            : null;
         cancellationToken.ThrowIfCancellationRequested();
         // Access is checked before reading any unpublished/private source or contacting the model.
         var saved = await source.GetAsync(artifactId, user, admin, cancellationToken);
@@ -30,7 +34,7 @@ public class StaffAiService(IStaffAiSource source, IStaffAiModel model, IAiMonit
         var sw = Stopwatch.StartNew();
         try
         {
-            var draft = await model.GenerateAsync(new(artifactId, saved.ArtifactName, text, r.Mode, r.Audience, r.Tone, r.Difficulty, r.ExcludeQuestions, r.LanguageCode, r.Count), cancellationToken);
+            var draft = await model.GenerateAsync(new(artifactId, saved.ArtifactName, text, r.Mode, r.Audience, r.Tone, r.Difficulty, r.ExcludeQuestions, r.LanguageCode, r.Count, sourceQuestions), cancellationToken);
             ValidateDraft(draft, r.Mode, r.Count);
             if (monitoring is not null)
                 await monitoring.RecordEventAsync(new RecordAiEventRequest(
@@ -120,5 +124,23 @@ public class StaffAiService(IStaffAiSource source, IStaffAiModel model, IAiMonit
         var warnings = draft.GetProperty("warnings");
         if (warnings.ValueKind != JsonValueKind.Array || warnings.EnumerateArray().Any(w => w.ValueKind != JsonValueKind.String || w.GetString()!.Length > 1000))
             throw new JsonException();
+    }
+
+    private static bool AreSourceQuestionsValid(StaffAiSourceQuestion[]? items)
+    {
+        if (items is null || items.Length == 0) return true;
+        if (items.Length > 5) return false;
+        foreach (var item in items)
+        {
+            if (item is null
+                || string.IsNullOrWhiteSpace(item.Question) || item.Question.Length > 1000
+                || item.Options is null || item.Options.Length is < 2 or > 4
+                || item.Options.Any(o => string.IsNullOrWhiteSpace(o) || o.Length > 300)
+                || item.CorrectIndex < 0 || item.CorrectIndex >= item.Options.Length
+                || string.IsNullOrWhiteSpace(item.EvidenceQuote) || item.EvidenceQuote.Length > 1000
+                || (item.Explanation is not null && item.Explanation.Length > 1500))
+                return false;
+        }
+        return true;
     }
 }

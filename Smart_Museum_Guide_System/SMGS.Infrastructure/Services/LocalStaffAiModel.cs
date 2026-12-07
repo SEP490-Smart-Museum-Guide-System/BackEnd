@@ -20,12 +20,22 @@ public class LocalStaffAiModel(HttpClient http, IOptionsMonitor<GuideModelOption
         if (uri.Host.EndsWith("-smgs-ai-guide.hf.space", StringComparison.OrdinalIgnoreCase))
             throw new GuideException("StaffAi__BaseUrl đang trỏ tới Space chatbot. Quiz phải dùng https://trungnam1644-smgs-ai-quiz.hf.space/.");
         var path = data.Mode == "quiz" && data.Count > 1 ? "api/v1/studio/quiz-sets" : "api/v1/studio/drafts";
+        return await SendWithFallbackAsync(uri, path, config.ServiceKey, data, cancellationToken);
+    }
+
+    private async Task<JsonElement> SendWithFallbackAsync(Uri uri, string path, string serviceKey, StaffAiModelRequest data, CancellationToken cancellationToken)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(uri, path));
-        request.Headers.Add("X-Service-Key", config.ServiceKey);
+        request.Headers.Add("X-Service-Key", serviceKey);
         request.Content = JsonContent.Create(data);
         try
         {
             using var response = await http.SendAsync(request, cancellationToken);
+            if ((int)response.StatusCode == 422 && data.SourceQuestions is { Length: > 0 })
+            {
+                // Backward-compatible fallback if the remote Space has not been redeployed with sourceQuestions yet.
+                return await SendWithFallbackAsync(uri, path, serviceKey, data with { SourceQuestions = null }, cancellationToken);
+            }
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {
                 var detail = await ReadSafeDetail(response, cancellationToken);
