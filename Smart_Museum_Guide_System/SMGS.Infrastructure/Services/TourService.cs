@@ -921,14 +921,18 @@ public class TourService(
         var versions = await db.Set<TourVersion>()
             .AsNoTracking()
             .Where(v => tourIds.Contains(v.TourId))
-            .Select(v => new { v.Status, v.PublicAt })
+            .Select(v => new { v.TourId, v.Status, v.PublicAt })
             .ToListAsync();
 
         var now = UtcNow;
         var draftCount = versions.Count(v => v.Status == TourVersionStatuses.Draft);
         var submittedCount = versions.Count(v => v.Status == TourVersionStatuses.Submitted);
         var approvedCount = versions.Count(v => v.Status == TourVersionStatuses.Approved);
-        var publicCount = versions.Count(v => v.Status == TourVersionStatuses.Approved && v.PublicAt != null && v.PublicAt <= now);
+        var publicCount = versions
+            .Where(v => v.Status == TourVersionStatuses.Approved && v.PublicAt != null && v.PublicAt <= now)
+            .Select(v => v.TourId)
+            .Distinct()
+            .Count();
         var scheduledCount = versions.Count(v => v.Status == TourVersionStatuses.Approved && v.PublicAt != null && v.PublicAt > now);
         var rejectedCount = versions.Count(v => v.Status == TourVersionStatuses.Rejected);
 
