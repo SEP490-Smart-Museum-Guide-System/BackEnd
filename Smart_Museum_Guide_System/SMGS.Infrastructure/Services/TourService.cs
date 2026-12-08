@@ -1051,12 +1051,22 @@ public class TourService(
         var titleChanged = !string.Equals(fromVersion.Title, toVersion.Title, StringComparison.Ordinal);
         var descChanged = !string.Equals(fromVersion.Description, toVersion.Description, StringComparison.Ordinal);
         var minutesDelta = toVersion.EstimatedMinutes - fromVersion.EstimatedMinutes;
-        var deltaText = minutesDelta > 0 ? $"+{minutesDelta}" : minutesDelta.ToString();
+        var durationText = minutesDelta == 0
+            ? $"thời lượng không đổi ({toVersion.EstimatedMinutes} phút)"
+            : minutesDelta > 0
+                ? $"thời lượng tăng {minutesDelta} phút ({fromVersion.EstimatedMinutes} → {toVersion.EstimatedMinutes} phút)"
+                : $"thời lượng giảm {Math.Abs(minutesDelta)} phút ({fromVersion.EstimatedMinutes} → {toVersion.EstimatedMinutes} phút)";
 
-        var summary = $"So sánh v{fromVersion.VersionNo} -> v{toVersion.VersionNo}: " +
-                      $"thêm {addedStops.Count} điểm dừng, xóa {removedStops.Count} điểm dừng, " +
-                      $"đổi thứ tự {reorderedStops.Count} điểm dừng, giữ nguyên {unchangedCount} điểm dừng, " +
-                      $"thời lượng {deltaText} phút.";
+        var parts = new List<string>();
+        if (addedStops.Count > 0) parts.Add($"thêm {addedStops.Count} trạm mới");
+        if (removedStops.Count > 0) parts.Add($"gỡ {removedStops.Count} trạm");
+        if (reorderedStops.Count > 0) parts.Add($"đổi thứ tự {reorderedStops.Count} trạm");
+        if (titleChanged) parts.Add("cập nhật tiêu đề");
+        if (descChanged) parts.Add("cập nhật mô tả");
+        if (parts.Count == 0) parts.Add("không thay đổi trạm dừng");
+        parts.Add(durationText);
+
+        var summary = $"Từ v{fromVersion.VersionNo} sang v{toVersion.VersionNo}: {string.Join(", ", parts)}.";
 
         return new TourVersionDiffDto(
             TourId: tourId,
