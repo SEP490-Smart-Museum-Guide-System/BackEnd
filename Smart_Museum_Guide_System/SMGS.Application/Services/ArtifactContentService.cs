@@ -46,6 +46,7 @@ public class ArtifactContentService(
         if (version is null) return Missing();
         var content = Map(version);
         if (!hasPremiumFeatures) content.AudioUrl = null;
+        StripInternalEvidence(content);
         return ResponseDto<ArtifactContentResponseDto>.Success(content);
     }
     public async Task<ResponseDto<List<ArtifactContentResponseDto>>> GetAllPublishedByArtifactAsync(int artifactId, Guid? userId = null)
@@ -60,6 +61,7 @@ public class ArtifactContentService(
         {
             var content = Map(v);
             if (!hasPremiumFeatures) content.AudioUrl = null;
+            StripInternalEvidence(content);
             return content;
         }).ToList());
     }
@@ -94,12 +96,19 @@ public class ArtifactContentService(
         var audioUrl = string.IsNullOrWhiteSpace(dto.AudioUrl) ? null : dto.AudioUrl.Trim();
         if (audioUrl is not null && !await repository.IsValidAudioAsync(artifactId, audioUrl))
             return ResponseDto<ArtifactContentResponseDto>.Fail("Vui lòng chọn tệp âm thanh đã tải lên cho hiện vật này.");
+        var evidenceFileUrl = string.IsNullOrWhiteSpace(dto.EvidenceFileUrl) ? null : dto.EvidenceFileUrl.Trim();
+        if (evidenceFileUrl is not null && !await repository.IsValidEvidenceAsync(artifactId, evidenceFileUrl))
+            return ResponseDto<ArtifactContentResponseDto>.Fail("Vui lòng chọn tệp tài liệu chứng minh đã tải lên cho hiện vật này.");
         var version = new ArtifactContentVersion
         {
             Title = dto.Title.Trim(),
             Description = dto.Description.Trim(),
             NarrationText = string.IsNullOrWhiteSpace(dto.NarrationText) ? null : dto.NarrationText.Trim(),
             AudioUrl = audioUrl,
+            EvidenceFileUrl = evidenceFileUrl,
+            EvidenceFileName = string.IsNullOrWhiteSpace(dto.EvidenceFileName) ? null : dto.EvidenceFileName.Trim(),
+            EvidenceLocation = string.IsNullOrWhiteSpace(dto.EvidenceLocation) ? null : dto.EvidenceLocation.Trim(),
+            EvidenceExcerpt = string.IsNullOrWhiteSpace(dto.EvidenceExcerpt) ? null : dto.EvidenceExcerpt.Trim(),
             IsAiGenerated = dto.IsAiGenerated,
             CreatedBy = userId,
             SubmissionId = dto.SubmissionId
@@ -175,9 +184,19 @@ public class ArtifactContentService(
         if (existing.Content.ArtifactId != artifactId || existing.Content.LanguageCode != dto.LanguageCode.Trim().ToLowerInvariant()
             || existing.Title != dto.Title.Trim() || existing.Description != dto.Description.Trim()
             || existing.NarrationText != Clean(dto.NarrationText) || existing.AudioUrl != Clean(dto.AudioUrl)
+            || existing.EvidenceFileUrl != Clean(dto.EvidenceFileUrl)
+            || existing.EvidenceLocation != Clean(dto.EvidenceLocation)
+            || existing.EvidenceExcerpt != Clean(dto.EvidenceExcerpt)
             || existing.IsAiGenerated != dto.IsAiGenerated)
             return ResponseDto<ArtifactContentResponseDto>.Fail("Lần gửi này đã lưu nội dung khác. Vui lòng kiểm tra lịch sử hoặc tạo lần gửi mới.", 409);
         return ResponseDto<ArtifactContentResponseDto>.Success(Map(existing), "Bản thảo đã được lưu trước đó.");
+    }
+    private static void StripInternalEvidence(ArtifactContentResponseDto dto)
+    {
+        dto.EvidenceFileUrl = null;
+        dto.EvidenceFileName = null;
+        dto.EvidenceLocation = null;
+        dto.EvidenceExcerpt = null;
     }
     private static ResponseDto<ArtifactContentResponseDto> Missing() => ResponseDto<ArtifactContentResponseDto>.Fail("Không tìm thấy nội dung.", 404);
     private static ResponseDto<ArtifactContentResponseDto> Conflict() => ResponseDto<ArtifactContentResponseDto>.Fail("Nội dung đã thay đổi hoặc không còn chờ duyệt. Vui lòng tải lại.", 409);
@@ -190,6 +209,8 @@ public class ArtifactContentService(
         LanguageCode = v.Content.LanguageCode,
         VersionNo = v.VersionNo, Title = v.Title, Description = v.Description,
         NarrationText = v.NarrationText, AudioUrl = v.AudioUrl,
+        EvidenceFileUrl = v.EvidenceFileUrl, EvidenceFileName = v.EvidenceFileName,
+        EvidenceLocation = v.EvidenceLocation, EvidenceExcerpt = v.EvidenceExcerpt,
         IsAiGenerated = v.IsAiGenerated, Status = v.Status, IsCurrent = v.IsCurrent,
         CreatedBy = v.CreatedBy, ReviewedBy = v.ReviewedBy, ReviewedAt = v.ReviewedAt,
         ReviewNote = v.ReviewNote, PublishedAt = v.PublishedAt, CreatedAt = v.CreatedAt

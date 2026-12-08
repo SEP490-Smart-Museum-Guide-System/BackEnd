@@ -13,6 +13,10 @@ public static class NotificationSchemaBootstrapper
         ALTER TABLE IF EXISTS "commerce_products" DROP COLUMN IF EXISTS "ValidityStartsAt";
         ALTER TABLE IF EXISTS "purchase_orders" DROP COLUMN IF EXISTS "ValidityStartsAt";
         ALTER TABLE IF EXISTS "purchase_orders" ADD COLUMN IF NOT EXISTS "DigitalCancelledAt" timestamp with time zone NULL;
+        ALTER TABLE IF EXISTS "artifact_content_versions" ADD COLUMN IF NOT EXISTS "EvidenceFileUrl" character varying(1000) NULL;
+        ALTER TABLE IF EXISTS "artifact_content_versions" ADD COLUMN IF NOT EXISTS "EvidenceFileName" character varying(255) NULL;
+        ALTER TABLE IF EXISTS "artifact_content_versions" ADD COLUMN IF NOT EXISTS "EvidenceLocation" character varying(500) NULL;
+        ALTER TABLE IF EXISTS "artifact_content_versions" ADD COLUMN IF NOT EXISTS "EvidenceExcerpt" text NULL;
 
         CREATE TABLE IF NOT EXISTS "admission_tickets" (
             "OrderId" uuid PRIMARY KEY REFERENCES "purchase_orders" ("Id") ON DELETE RESTRICT,

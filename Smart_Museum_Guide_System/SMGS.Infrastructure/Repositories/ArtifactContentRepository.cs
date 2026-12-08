@@ -36,18 +36,30 @@ public class ArtifactContentRepository(ApplicationDbContext db) : IArtifactConte
         ContentAudio.TryGetMediaId(audioUrl, artifactId, out var mediaId)
             ? db.ArtifactMedias.AnyAsync(m => m.Id == mediaId && m.ArtifactId == artifactId && m.MediaType == "audio")
             : Task.FromResult(false);
+
+    public Task<bool> IsValidEvidenceAsync(int artifactId, string evidenceUrl) =>
+        ContentAudio.TryGetMediaId(evidenceUrl, artifactId, out var mediaId)
+            ? db.ArtifactMedias.AnyAsync(m => m.Id == mediaId && m.ArtifactId == artifactId && (m.MediaType == "document" || m.MediaType == "image"))
+            : Task.FromResult(false);
     public Task<ArtifactContentVersion?> GetPublishedAsync(int artifactId, string languageCode) => Query.AsNoTracking()
         .FirstOrDefaultAsync(v => v.Content.ArtifactId == artifactId && v.Content.LanguageCode == languageCode
             && v.IsCurrent && v.Status == ContentStatuses.Published && v.Content.Artifact.IsActive);
     public async Task<bool> CreateAsync(int artifactId, string languageCode, ArtifactContentVersion version)
     {
         await using var transaction = await db.Database.BeginTransactionAsync();
-        // Serialize attaching and deleting an audio record so references cannot become dangling.
+        // Serialize attaching and deleting audio/evidence records so references cannot become dangling.
         if (version.AudioUrl is not null)
         {
             if (!ContentAudio.TryGetMediaId(version.AudioUrl, artifactId, out var mediaId)) return false;
             var audio = await db.ArtifactMedias.FromSqlInterpolated($"SELECT * FROM artifact_medias WHERE \"Id\" = {mediaId} FOR UPDATE").SingleOrDefaultAsync();
             if (audio is null || audio.ArtifactId != artifactId || audio.MediaType != "audio") return false;
+        }
+        if (version.EvidenceFileUrl is not null)
+        {
+            if (!ContentAudio.TryGetMediaId(version.EvidenceFileUrl, artifactId, out var evidenceMediaId)) return false;
+            var evidenceMedia = await db.ArtifactMedias.FromSqlInterpolated($"SELECT * FROM artifact_medias WHERE \"Id\" = {evidenceMediaId} FOR UPDATE").SingleOrDefaultAsync();
+            if (evidenceMedia is null || evidenceMedia.ArtifactId != artifactId || (evidenceMedia.MediaType != "document" && evidenceMedia.MediaType != "image")) return false;
+            if (string.IsNullOrWhiteSpace(version.EvidenceFileName)) version.EvidenceFileName = evidenceMedia.FileName;
         }
         var content = await db.ArtifactContents.Include(c => c.Artifact).Include(c => c.Versions)
             .FirstOrDefaultAsync(c => c.ArtifactId == artifactId && c.LanguageCode == languageCode);

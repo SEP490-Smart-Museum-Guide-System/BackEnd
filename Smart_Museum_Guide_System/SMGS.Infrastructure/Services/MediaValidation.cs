@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using SkiaSharp;
@@ -140,6 +142,55 @@ public static class MediaValidation
         using var bitmap = new SKBitmap(codec.Info);
         if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) != SKCodecResult.Success)
             throw new ArgumentException("File ảnh bị hỏng hoặc chưa đầy đủ.");
+    }
+
+    public static void Document(byte[] bytes, string extension)
+    {
+        var ext = extension.ToLowerInvariant();
+        if (ext is ".png" or ".jpg" or ".jpeg" or ".webp")
+        {
+            Image(bytes, ext);
+            return;
+        }
+        var data = bytes.AsSpan();
+        if (ext == ".pdf")
+        {
+            if (data.Length < 8 || !data[..5].SequenceEqual("%PDF-"u8))
+                throw new ArgumentException("Tệp PDF không hợp lệ hoặc bị hỏng.");
+            return;
+        }
+        if (ext == ".txt")
+        {
+            if (data.IndexOf((byte)0) >= 0)
+                throw new ArgumentException("Tệp TXT không hợp lệ (chứa dữ liệu nhị phân).");
+            try
+            {
+                _ = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(bytes);
+            }
+            catch (DecoderFallbackException)
+            {
+                throw new ArgumentException("Tệp TXT phải sử dụng bảng mã UTF-8 hợp lệ.");
+            }
+            return;
+        }
+        if (ext == ".docx")
+        {
+            if (data.Length < 4 || !data[..4].SequenceEqual(new byte[] { 0x50, 0x4B, 0x03, 0x04 }))
+                throw new ArgumentException("Tệp DOCX không hợp lệ hoặc bị hỏng.");
+            try
+            {
+                using var ms = new MemoryStream(bytes, writable: false);
+                using var zip = new ZipArchive(ms, ZipArchiveMode.Read, leaveOpen: false);
+                if (zip.GetEntry("word/document.xml") is null)
+                    throw new ArgumentException("Tệp DOCX thiếu nội dung tài liệu hợp lệ.");
+            }
+            catch (InvalidDataException)
+            {
+                throw new ArgumentException("Tệp DOCX không hợp lệ hoặc bị hỏng.");
+            }
+            return;
+        }
+        throw new ArgumentException("Định dạng tài liệu chứng minh không được hỗ trợ. Hỗ trợ: .pdf, .docx, .txt, .png, .jpg, .jpeg, .webp.");
     }
 
     public static async Task Glb(Stream stream, long length, string name, string mime, long maxBytes, CancellationToken token)

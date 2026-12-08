@@ -224,6 +224,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.Property(e => e.Description).IsRequired().HasColumnType("text");
             entity.Property(e => e.NarrationText).HasColumnType("text");
             entity.Property(e => e.AudioUrl).HasMaxLength(1000);
+            entity.Property(e => e.EvidenceFileUrl).HasMaxLength(1000);
+            entity.Property(e => e.EvidenceFileName).HasMaxLength(255);
+            entity.Property(e => e.EvidenceLocation).HasMaxLength(500);
+            entity.Property(e => e.EvidenceExcerpt).HasColumnType("text");
             entity.Property(e => e.Status).IsRequired().HasMaxLength(30).IsConcurrencyToken();
             entity.Property(e => e.ReviewNote).HasMaxLength(2000);
             entity.HasIndex(e => new { e.ArtifactContentId, e.VersionNo }).IsUnique();

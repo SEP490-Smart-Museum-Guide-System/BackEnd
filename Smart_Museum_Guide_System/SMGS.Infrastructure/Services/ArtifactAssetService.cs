@@ -55,18 +55,20 @@ public class ArtifactAssetService(
 
     private IQueryable<ArtifactMedia> VisibleMedia(IQueryable<ArtifactMedia> query, int artifactId)
     {
+        // Internal evidence documents are restricted to museum staff, curators, and admins.
         // Audio is public only when referenced by a current, approved version. This also
         // hides unattached uploads during the gap between upload and content submission.
         var prefix = $"/api/artifacts/{artifactId}/media/";
-        return query.Where(m => m.MediaType != "audio" || db.ArtifactContentVersions.Any(v =>
+        return query.Where(m => m.MediaType != "document" && (m.MediaType != "audio" || db.ArtifactContentVersions.Any(v =>
             v.Content.ArtifactId == artifactId && v.IsCurrent && v.Status == ContentStatuses.Published
             && (v.AudioUrl == prefix + m.Id + "/file" || (v.AudioUrl != null &&
-                (v.AudioUrl.StartsWith("https://") || v.AudioUrl.StartsWith("http://")) && v.AudioUrl.EndsWith(prefix + m.Id + "/file")))));
+                (v.AudioUrl.StartsWith("https://") || v.AudioUrl.StartsWith("http://")) && v.AudioUrl.EndsWith(prefix + m.Id + "/file"))))));
     }
 
     private async Task<bool> CanReadMediaAsync(ArtifactMedia media, Guid? userId)
     {
         if (await CanPreviewAsync(media.Artifact, userId)) return true;
+        if (string.Equals(media.MediaType, "document", StringComparison.OrdinalIgnoreCase)) return false;
         var published = await VisibleMedia(db.ArtifactMedias.Where(m => m.Id == media.Id), media.ArtifactId).AnyAsync();
         if (!published) return false;
         // Images are the QR preview for every artifact; other assets remain package benefits.
@@ -262,9 +264,12 @@ public class ArtifactAssetService(
         if (!await CanManageArtifactAsync(userId, isAdmin, media.Artifact))
             return ResponseDto<object>.Fail("Bạn không có quyền quản lý hiện vật này.", 403);
 
-        var audioPath = ContentAudio.Path(artifactId, mediaId);
-        if (await db.ArtifactContentVersions.AnyAsync(v => v.AudioUrl == audioPath ||
-            (v.AudioUrl != null && (v.AudioUrl.StartsWith("https://") || v.AudioUrl.StartsWith("http://")) && v.AudioUrl.EndsWith(audioPath))))
+        var mediaPath = ContentAudio.Path(artifactId, mediaId);
+        if (await db.ArtifactContentVersions.AnyAsync(v =>
+            v.AudioUrl == mediaPath
+            || (v.AudioUrl != null && (v.AudioUrl.StartsWith("https://") || v.AudioUrl.StartsWith("http://")) && v.AudioUrl.EndsWith(mediaPath))
+            || v.EvidenceFileUrl == mediaPath
+            || (v.EvidenceFileUrl != null && (v.EvidenceFileUrl.StartsWith("https://") || v.EvidenceFileUrl.StartsWith("http://")) && v.EvidenceFileUrl.EndsWith(mediaPath))))
             return ResponseDto<object>.Fail("Không thể xóa tệp vì đang được một phiên bản nội dung sử dụng.", 409);
 
         var key = media.StorageKey;

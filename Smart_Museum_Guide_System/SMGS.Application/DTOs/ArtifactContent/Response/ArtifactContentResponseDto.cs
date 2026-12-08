@@ -11,6 +11,10 @@ public class ArtifactContentResponseDto
     public string Description { get; set; } = string.Empty;
     public string? NarrationText { get; set; }
     public string? AudioUrl { get; set; }
+    public string? EvidenceFileUrl { get; set; }
+    public string? EvidenceFileName { get; set; }
+    public string? EvidenceLocation { get; set; }
+    public string? EvidenceExcerpt { get; set; }
     public bool IsAiGenerated { get; set; }
     public string Status { get; set; } = string.Empty;
     public bool IsCurrent { get; set; }

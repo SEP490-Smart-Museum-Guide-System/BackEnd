@@ -13,5 +13,13 @@ public class SubmitArtifactContentRequestDto
     public string? NarrationText { get; set; }
     [MaxLength(1000)]
     public string? AudioUrl { get; set; }
+    [MaxLength(1000)]
+    public string? EvidenceFileUrl { get; set; }
+    [MaxLength(255)]
+    public string? EvidenceFileName { get; set; }
+    [MaxLength(500)]
+    public string? EvidenceLocation { get; set; }
+    [MaxLength(10000)]
+    public string? EvidenceExcerpt { get; set; }
     public bool IsAiGenerated { get; set; } = true;
 }

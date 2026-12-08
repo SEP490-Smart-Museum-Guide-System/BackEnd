@@ -19,7 +19,10 @@ public class ArtifactAssetStore(IConfiguration configuration, IServiceProvider? 
         [".ogg"] = ("audio", "audio/ogg", 50L * 1024 * 1024),
         [".m4a"] = ("audio", "audio/mp4", 50L * 1024 * 1024),
         [".mp4"] = ("video", "video/mp4", 100L * 1024 * 1024),
-        [".webm"] = ("video", "video/webm", 100L * 1024 * 1024)
+        [".webm"] = ("video", "video/webm", 100L * 1024 * 1024),
+        [".pdf"] = ("document", "application/pdf", 20L * 1024 * 1024),
+        [".txt"] = ("document", "text/plain; charset=utf-8", 5L * 1024 * 1024),
+        [".docx"] = ("document", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 20L * 1024 * 1024)
     };
 
     public static (string MediaType, string ContentType, string Extension) ValidateMedia(
@@ -30,18 +33,27 @@ public class ArtifactAssetStore(IConfiguration configuration, IServiceProvider? 
 
         var ext = Path.GetExtension(originalFileName ?? string.Empty).ToLowerInvariant();
         if (!SupportedMediaExtensions.TryGetValue(ext, out var spec))
-            throw new ArgumentException("Định dạng media không được hỗ trợ. Hỗ trợ: .png, .jpg, .jpeg, .webp, .mp3, .wav, .ogg, .m4a, .mp4, .webm.");
+            throw new ArgumentException("Định dạng tệp không được hỗ trợ. Hỗ trợ: .png, .jpg, .jpeg, .webp, .mp3, .wav, .ogg, .m4a, .mp4, .webm, .pdf, .docx, .txt.");
 
-        if (bytes.Length > spec.MaxBytes)
-            throw new ArgumentException($"Kích thước file vượt quá giới hạn cho phép ({spec.MaxBytes / (1024 * 1024)} MB).");
+        var isRequestedDocument = string.Equals(requestedMediaType?.Trim(), "document", StringComparison.OrdinalIgnoreCase);
+        var effectiveMediaType = isRequestedDocument && spec.MediaType is "document" or "image"
+            ? "document"
+            : spec.MediaType;
+        var maxBytes = effectiveMediaType == "document" && spec.MediaType == "image"
+            ? 20L * 1024 * 1024
+            : spec.MaxBytes;
+
+        if (bytes.Length > maxBytes)
+            throw new ArgumentException($"Kích thước file vượt quá giới hạn cho phép ({maxBytes / (1024 * 1024)} MB).");
 
         if (!string.IsNullOrWhiteSpace(requestedMediaType) &&
-            !string.Equals(requestedMediaType.Trim(), spec.MediaType, StringComparison.OrdinalIgnoreCase))
+            !string.Equals(requestedMediaType.Trim(), effectiveMediaType, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException($"Loại media '{requestedMediaType}' không khớp với đuôi file '{ext}'.");
 
-        if (spec.MediaType == "image") MediaValidation.Image(bytes, ext);
+        if (effectiveMediaType == "document") MediaValidation.Document(bytes, ext);
+        else if (effectiveMediaType == "image") MediaValidation.Image(bytes, ext);
         else MediaValidation.AudioVideo(bytes, ext);
-        return (spec.MediaType, spec.ContentType, ext);
+        return (effectiveMediaType, spec.ContentType, ext);
     }
 
     public static (string Format, string ContentType, string Extension) Validate3DModel(byte[] bytes, string originalFileName)
@@ -55,7 +67,7 @@ public class ArtifactAssetStore(IConfiguration configuration, IServiceProvider? 
         byte[] bytes, string originalFileName, string? requestedMediaType, int museumId, int artifactId, CancellationToken token = default)
     {
         var (mediaType, contentType, ext) = ValidateMedia(bytes, originalFileName, requestedMediaType);
-        if (bytes.LongLength > MediaValidation.Limit(configuration, mediaType, mediaType == "image" ? 15 : mediaType == "audio" ? 50 : 100))
+        if (bytes.LongLength > MediaValidation.Limit(configuration, mediaType, mediaType == "image" ? 15 : mediaType == "document" ? 20 : mediaType == "audio" ? 50 : 100))
             throw new ArgumentException("File vượt giới hạn dung lượng cấu hình.");
         var key = $"museums/{museumId}/artifacts/{artifactId}/{mediaType}/{Guid.NewGuid():N}{ext}";
         using var stream = new MemoryStream(bytes, false);

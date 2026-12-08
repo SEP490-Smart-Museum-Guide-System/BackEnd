@@ -9,6 +9,7 @@ public interface IArtifactContentRepository
     Task<bool> CreateAsync(int artifactId, string languageCode, ArtifactContentVersion version);
     Task<bool> ReviewAsync(ArtifactContentVersion version, Guid reviewerId, bool approve, string? note);
     Task<bool> IsValidAudioAsync(int artifactId, string audioUrl) => Task.FromResult(false);
+    Task<bool> IsValidEvidenceAsync(int artifactId, string evidenceUrl) => Task.FromResult(false);
     Task<ArtifactContentVersion?> FindSubmissionAsync(Guid userId, Guid submissionId) => Task.FromResult<ArtifactContentVersion?>(null);
     async Task<List<ArtifactContentVersion>> GetHistoryAsync(int artifactId, string? languageCode)
     {

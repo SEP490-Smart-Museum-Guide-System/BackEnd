@@ -22,6 +22,7 @@ public class ArtifactContentSubmissionsController(IArtifactContentService servic
         if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Unauthorized();
         if (!await accounts.CanManageArtifactAsync(userId, User.IsInRole(RoleNames.Admin), artifactId)) return Forbid();
         if (!NormalizeAudio(dto)) return BadRequest(ResponseDto<object>.Fail("Vui lòng chọn âm thanh được tải lên hệ thống cho hiện vật này."));
+        if (!NormalizeEvidence(dto)) return BadRequest(ResponseDto<object>.Fail("Vui lòng chọn tệp tài liệu chứng minh được tải lên hệ thống cho hiện vật này."));
         var response = await service.SubmitAsync(artifactId, dto, userId);
         return StatusCode(response.StatusCode, response);
     }
@@ -35,19 +36,46 @@ public class ArtifactContentSubmissionsController(IArtifactContentService servic
         if (!await accounts.CanManageArtifactAsync(userId, User.IsInRole(RoleNames.Admin), artifactId)) return Forbid();
         dto.IsAiGenerated = false;
         if (!NormalizeAudio(dto)) return BadRequest(ResponseDto<object>.Fail("Vui lòng chọn âm thanh được tải lên hệ thống cho hiện vật này."));
+        if (!NormalizeEvidence(dto)) return BadRequest(ResponseDto<object>.Fail("Vui lòng chọn tệp tài liệu chứng minh được tải lên hệ thống cho hiện vật này."));
         var response = await service.SubmitAsync(artifactId, dto, userId);
         return StatusCode(response.StatusCode, response);
     }
 
     private bool NormalizeAudio(SubmitArtifactContentRequestDto dto)
     {
-        if (string.IsNullOrWhiteSpace(dto.AudioUrl)) return true;
-        dto.AudioUrl = dto.AudioUrl.Trim();
-        if (dto.AudioUrl.StartsWith("/api/", StringComparison.Ordinal)) return true;
-        if (!Uri.TryCreate(dto.AudioUrl, UriKind.Absolute, out var url) ||
+        if (!TryNormalizeMediaUrl(dto.AudioUrl, out var normalized)) return false;
+        dto.AudioUrl = normalized;
+        return true;
+    }
+
+    private bool NormalizeEvidence(SubmitArtifactContentRequestDto dto)
+    {
+        if (!TryNormalizeMediaUrl(dto.EvidenceFileUrl, out var normalized)) return false;
+        dto.EvidenceFileUrl = normalized;
+        return true;
+    }
+
+    private bool TryNormalizeMediaUrl(string? raw, out string? normalized)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            normalized = null;
+            return true;
+        }
+        var trimmed = raw.Trim();
+        if (trimmed.StartsWith("/api/", StringComparison.Ordinal))
+        {
+            normalized = trimmed;
+            return true;
+        }
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var url) ||
             url.Scheme != Request.Scheme || !string.Equals(url.Authority, Request.Host.Value, StringComparison.OrdinalIgnoreCase) ||
-            url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0) return false;
-        dto.AudioUrl = url.AbsolutePath;
+            url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0)
+        {
+            normalized = null;
+            return false;
+        }
+        normalized = url.AbsolutePath;
         return true;
     }
 
