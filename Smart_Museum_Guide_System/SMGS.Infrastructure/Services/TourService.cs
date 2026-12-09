@@ -375,6 +375,61 @@ public class TourService(
             tour.Versions = [];
         }
 
+        var rawArtifactIds = publicVersion is not null
+            ? await db.Set<TourVersionItem>()
+                .AsNoTracking()
+                .Where(i => i.TourVersionId == publicVersion.Id)
+                .Select(i => i.ArtifactId)
+                .ToArrayAsync()
+            : await db.Set<TourItem>()
+                .AsNoTracking()
+                .Where(i => i.TourId == tour.Id)
+                .Select(i => i.ArtifactId)
+                .ToArrayAsync();
+
+        var artifactLookup = rawArtifactIds.Length == 0
+            ? new Dictionary<int, (bool IsActive, DateTime? DeletedAt, string? UnavailableReason)>()
+            : (await db.Artifacts
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(a => rawArtifactIds.Contains(a.Id) && a.MuseumId == tour.MuseumId)
+                .Select(a => new { a.Id, a.IsActive, a.DeletedAt, a.UnavailableReason })
+                .ToListAsync())
+                .ToDictionary(a => a.Id, a => (a.IsActive, a.DeletedAt, a.UnavailableReason));
+
+        var unavailableCount = 0;
+        foreach (var aid in rawArtifactIds)
+        {
+            if (!artifactLookup.TryGetValue(aid, out var info) || !info.IsActive || info.DeletedAt is not null)
+            {
+                unavailableCount++;
+            }
+        }
+
+        tour.UnavailableStopCount = unavailableCount;
+        if (publicVersion is not null)
+        {
+            publicVersion.UnavailableStopCount = unavailableCount;
+        }
+
+        foreach (var item in tour.Items)
+        {
+            if (artifactLookup.TryGetValue(item.ArtifactId, out var info) && info.IsActive && info.DeletedAt is null)
+            {
+                item.IsAvailable = true;
+                item.UnavailableReason = null;
+            }
+            else
+            {
+                item.IsAvailable = false;
+                item.UnavailableReason = artifactLookup.TryGetValue(item.ArtifactId, out var missingInfo)
+                    ? (missingInfo.DeletedAt is not null
+                        ? "Hiện vật đã ngừng trưng bày"
+                        : (missingInfo.UnavailableReason ?? "Tạm bảo trì / ngừng trưng bày"))
+                    : "Hiện vật không còn trưng bày";
+            }
+        }
+
         if (user is null && tour.Items.Count == 0) throw new ExperienceException("Tour không còn điểm dừng.", 404);
         return tour;
     }
@@ -422,6 +477,20 @@ public class TourService(
                     .Select(g => new { g.Key.TourId, g.Key.TourVersionId, g.Key.Status, Count = g.Count() })
                     .ToListAsync();
 
+                var allManagedArtifactIds = managedList
+                    .SelectMany(t => t.Versions.SelectMany(v => v.Items.Select(i => i.ArtifactId))
+                        .Concat(t.Items.Select(i => i.ArtifactId)))
+                    .Distinct()
+                    .ToArray();
+                var activeArtifactSet = allManagedArtifactIds.Length == 0
+                    ? new HashSet<int>()
+                    : (await db.Artifacts
+                        .AsNoTracking()
+                        .Where(a => allManagedArtifactIds.Contains(a.Id) && a.MuseumId == museumId && a.IsActive)
+                        .Select(a => a.Id)
+                        .ToListAsync())
+                        .ToHashSet();
+
                 foreach (var t in managedList)
                 {
                     t.ActiveVisitorCount = visitStats
@@ -439,7 +508,16 @@ public class TourService(
                         ver.CompletedVisitCount = visitStats
                             .Where(s => (s.TourVersionId == ver.Id || (s.TourVersionId == null && ver.VersionNo == 1 && s.TourId == t.Id)) && s.Status == VisitStatus.Completed)
                             .Sum(s => s.Count);
+                        ver.UnavailableStopCount = ver.Items.Count(i => !activeArtifactSet.Contains(i.ArtifactId));
                     }
+
+                    var liveVer = t.Versions
+                        .Where(v => v.IsPublicAt(now))
+                        .OrderByDescending(v => v.VersionNo)
+                        .FirstOrDefault();
+                    t.UnavailableStopCount = liveVer is not null
+                        ? liveVer.UnavailableStopCount
+                        : t.Items.Count(i => !activeArtifactSet.Contains(i.ArtifactId));
                 }
             }
 
@@ -449,17 +527,32 @@ public class TourService(
         var tours = await db.Set<Tour>()
             .AsNoTracking()
             .Where(x => x.MuseumId == museumId &&
+                        x.OperationalStatus != TourOperationalStatuses.Archived &&
                         (x.Versions.Where(v => v.Status == TourVersionStatuses.Approved && v.PublicAt <= now)
                             .OrderByDescending(v => v.VersionNo)
-                            .Select(v => (bool?)v.Items.Any(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)))
-                            .FirstOrDefault() ?? (x.Status == "published" && x.Items.Any(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)))))
+                            .Select(v => (bool?)v.Items.Any())
+                            .FirstOrDefault() ?? (x.Status == "published" && x.Items.Any())))
             .OrderBy(x => x.Id)
             .Skip(skip)
             .Take(take)
-            .Include(x => x.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
+            .Include(x => x.Items.OrderBy(i => i.OrderNo))
             .Include(x => x.Versions.OrderByDescending(v => v.VersionNo))
-                .ThenInclude(v => v.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
+                .ThenInclude(v => v.Items.OrderBy(i => i.OrderNo))
             .ToListAsync();
+
+        var visitorArtifactIds = tours
+            .SelectMany(t => t.Versions.SelectMany(v => v.Items.Select(i => i.ArtifactId))
+                .Concat(t.Items.Select(i => i.ArtifactId)))
+            .Distinct()
+            .ToArray();
+        var visitorActiveSet = visitorArtifactIds.Length == 0
+            ? new HashSet<int>()
+            : (await db.Artifacts
+                .AsNoTracking()
+                .Where(a => visitorArtifactIds.Contains(a.Id) && a.MuseumId == museumId && a.IsActive)
+                .Select(a => a.Id)
+                .ToListAsync())
+                .ToHashSet();
 
         foreach (var tour in tours)
         {
@@ -470,10 +563,13 @@ public class TourService(
 
             if (pub is not null)
             {
+                pub.UnavailableStopCount = pub.Items.Count(i => !visitorActiveSet.Contains(i.ArtifactId));
+                tour.UnavailableStopCount = pub.UnavailableStopCount;
                 ProjectPublicVersionOntoTour(tour, pub);
             }
             else
             {
+                tour.UnavailableStopCount = tour.Items.Count(i => !visitorActiveSet.Contains(i.ArtifactId));
                 tour.Versions = [];
             }
         }
@@ -750,6 +846,377 @@ public class TourService(
         return version;
     }
 
+    public async Task<TourVersion> WithdrawVersionAsync(
+        int versionId,
+        WithdrawTourVersionRequest request,
+        Guid curator,
+        bool admin)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var version = await db.Set<TourVersion>()
+            .FromSqlInterpolated($"SELECT * FROM tour_versions WHERE \"Id\" = {versionId} FOR UPDATE")
+            .SingleOrDefaultAsync()
+            ?? throw new ExperienceException("Không tìm thấy phiên bản tour.", 404);
+
+        var tour = await db.Set<Tour>()
+            .FromSqlInterpolated($"SELECT * FROM tours WHERE \"Id\" = {version.TourId} FOR UPDATE")
+            .SingleAsync();
+
+        await ExperienceAccess.Museum(db, tour.MuseumId, curator, admin);
+        await db.Entry(version).Collection(v => v.Items).LoadAsync();
+
+        var now = UtcNow;
+        try
+        {
+            version.Withdraw(curator, request.Reason, now);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ExperienceException(ex.Message, 400);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ExperienceException(ex.Message, 409);
+        }
+
+        // Tự động lùi bản công khai về phiên bản đã duyệt hợp lệ gần nhất (nếu có).
+        var fallbackPublic = await db.Set<TourVersion>()
+            .Include(v => v.Items.OrderBy(i => i.OrderNo))
+            .Where(v => v.TourId == tour.Id
+                        && v.Id != version.Id
+                        && v.Status == TourVersionStatuses.Approved
+                        && v.PublicAt != null
+                        && v.PublicAt <= now)
+            .OrderByDescending(v => v.VersionNo)
+            .FirstOrDefaultAsync();
+
+        if (fallbackPublic is not null)
+        {
+            await SyncTourSummaryFromVersionAsync(tour, fallbackPublic);
+        }
+        else
+        {
+            tour.Status = "draft";
+        }
+
+        await VisitProgressService.ExpireStaleVisitsAsync(db, now, tourId: tour.Id);
+        var activeVisits = await db.Visits
+            .Where(v => v.TourVersionId == version.Id && v.Status == VisitStatus.InProgress)
+            .ToListAsync();
+
+        if (request.StopActiveVisits && activeVisits.Count > 0)
+        {
+            foreach (var av in activeVisits)
+            {
+                av.Status = VisitStatus.Abandoned;
+                av.EndReason = VisitEndReasons.EndedByMuseum;
+                av.CompletedAt = now;
+            }
+        }
+
+        tour.Revision++;
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+
+        if (notifications is not null)
+        {
+            var staffRecipient = version.SubmittedBy ?? version.CreatedBy;
+            if (staffRecipient != Guid.Empty && staffRecipient != curator)
+            {
+                await notifications.NotifyUserAsync(
+                    staffRecipient,
+                    NotificationTypes.TourWithdrawn,
+                    $"Phiên bản Tour đã bị thu hồi: {version.Title}",
+                    $"Phiên bản v{version.VersionNo} của tuyến \"{version.Title}\" đã được Giám tuyển thu hồi. Lý do: {version.WithdrawReason}",
+                    NotificationReferenceTypes.TourVersion,
+                    version.Id.ToString(),
+                    $"/tours/versions/{version.Id}",
+                    tour.MuseumId);
+            }
+
+            foreach (var av in activeVisits)
+            {
+                var body = request.StopActiveVisits
+                    ? $"Hành trình \"{version.Title}\" (v{version.VersionNo}) bạn đang tham quan đã được bảo tàng tạm dừng do thu hồi phiên bản ({version.WithdrawReason}). Bạn có thể bắt đầu hành trình khác."
+                    : $"Phiên bản v{version.VersionNo} của hành trình \"{version.Title}\" đã được bảo tàng thu hồi với khách mới; bạn vẫn có thể hoàn thành lượt tham quan hiện tại.";
+                await notifications.NotifyUserAsync(
+                    av.VisitorId,
+                    NotificationTypes.TourWithdrawn,
+                    $"Cập nhật hành trình: {version.Title}",
+                    body,
+                    NotificationReferenceTypes.TourVersion,
+                    version.Id.ToString(),
+                    $"/visits/{av.Id}",
+                    tour.MuseumId);
+            }
+        }
+
+        return version;
+    }
+
+    public async Task<Tour> UpdateOperationalStatusAsync(
+        int tourId,
+        UpdateTourOperationalStatusRequest request,
+        Guid user,
+        bool admin,
+        bool curator)
+    {
+        var normalized = (request.OperationalStatus ?? "").Trim().ToLowerInvariant();
+        if (normalized is not (TourOperationalStatuses.Active or TourOperationalStatuses.Paused or TourOperationalStatuses.Archived))
+        {
+            throw new ExperienceException("Trạng thái vận hành không hợp lệ (chỉ nhận active, paused hoặc archived).", 400);
+        }
+
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var tour = await db.Set<Tour>()
+            .FromSqlInterpolated($"SELECT * FROM tours WHERE \"Id\" = {tourId} FOR UPDATE")
+            .SingleOrDefaultAsync()
+            ?? throw new ExperienceException("Không tìm thấy tour.", 404);
+
+        await ExperienceAccess.Museum(db, tour.MuseumId, user, admin);
+        await db.Entry(tour).Collection(t => t.Versions).LoadAsync();
+
+        var hasApproved = tour.Status == "published" || tour.Versions.Any(v => v.Status == TourVersionStatuses.Approved);
+        if (normalized == TourOperationalStatuses.Archived && hasApproved && !curator && !admin)
+        {
+            throw new ExperienceException("Chỉ Giám tuyển hoặc Quản trị viên mới được lưu trữ tuyến đã xuất bản.", 403);
+        }
+
+        var now = UtcNow;
+        await VisitProgressService.ExpireStaleVisitsAsync(db, now, tourId: tourId);
+        var activeVisits = await db.Visits
+            .Where(v => v.TourId == tourId && v.Status == VisitStatus.InProgress)
+            .ToListAsync();
+
+        if (normalized == TourOperationalStatuses.Archived && activeVisits.Count > 0)
+        {
+            throw new ExperienceException($"Không thể lưu trữ tuyến đang có {activeVisits.Count} khách tham quan trực tiếp.", 409);
+        }
+
+        if (normalized == TourOperationalStatuses.Paused && request.StopActiveVisits && activeVisits.Count > 0)
+        {
+            foreach (var av in activeVisits)
+            {
+                av.Status = VisitStatus.Abandoned;
+                av.EndReason = VisitEndReasons.EndedByMuseum;
+                av.CompletedAt = now;
+            }
+        }
+
+        tour.OperationalStatus = normalized;
+        tour.Revision++;
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+
+        if (notifications is not null && normalized == TourOperationalStatuses.Paused && activeVisits.Count > 0)
+        {
+            var reasonText = string.IsNullOrWhiteSpace(request.Reason) ? "bảo tàng tạm ngưng khai thác" : request.Reason.Trim();
+            foreach (var av in activeVisits)
+            {
+                var body = request.StopActiveVisits
+                    ? $"Hành trình \"{tour.Title}\" bạn đang tham quan đã được bảo tàng tạm dừng ({reasonText})."
+                    : $"Tuyến \"{tour.Title}\" vừa được tạm ngưng nhận khách mới ({reasonText}); bạn vẫn có thể tiếp tục hoàn thành lượt đi hiện tại.";
+                await notifications.NotifyUserAsync(
+                    av.VisitorId,
+                    NotificationTypes.TourArtifactMaintenance,
+                    $"Cập nhật hành trình: {tour.Title}",
+                    body,
+                    NotificationReferenceTypes.TourVersion,
+                    av.TourVersionId?.ToString() ?? tour.Id.ToString(),
+                    $"/visits/{av.Id}",
+                    tour.MuseumId);
+            }
+        }
+
+        return tour;
+    }
+
+    public async Task<ArtifactTourImpactDto> GetArtifactImpactAsync(int artifactId, Guid user, bool admin)
+    {
+        var artifact = await db.Artifacts
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .SingleOrDefaultAsync(a => a.Id == artifactId)
+            ?? throw new ExperienceException("Không tìm thấy hiện vật.", 404);
+
+        await ExperienceAccess.Museum(db, artifact.MuseumId, user, admin);
+
+        var now = UtcNow;
+        await VisitProgressService.ExpireStaleVisitsAsync(db, now, museumId: artifact.MuseumId);
+
+        var activeTours = await db.Set<Tour>()
+            .AsNoTracking()
+            .Where(t => t.MuseumId == artifact.MuseumId && t.OperationalStatus != TourOperationalStatuses.Archived)
+            .Include(t => t.Versions)
+                .ThenInclude(v => v.Items)
+            .ToListAsync();
+
+        var affectedTours = new List<AffectedTourInfoDto>();
+        var affectedVersionIds = new HashSet<int>();
+        foreach (var t in activeTours)
+        {
+            var live = t.Versions
+                .Where(v => v.IsPublicAt(now))
+                .OrderByDescending(v => v.VersionNo)
+                .FirstOrDefault();
+            if (live is not null && live.Items.Any(i => i.ArtifactId == artifactId))
+            {
+                affectedVersionIds.Add(live.Id);
+                affectedTours.Add(new AffectedTourInfoDto(t.Id, live.Title, live.VersionNo, 0));
+            }
+        }
+
+        var inProgressVisits = await db.Visits
+            .AsNoTracking()
+            .Where(v => v.MuseumId == artifact.MuseumId && v.Status == VisitStatus.InProgress)
+            .ToListAsync();
+
+        var activeVisitIds = inProgressVisits.Select(v => v.Id).ToArray();
+        var visitedVisitIds = activeVisitIds.Length == 0
+            ? new HashSet<int>()
+            : (await db.Set<VisitItem>()
+                .AsNoTracking()
+                .Where(vi => activeVisitIds.Contains(vi.VisitId) && vi.ArtifactId == artifactId && vi.Status == VisitItemStatuses.Visited)
+                .Select(vi => vi.VisitId)
+                .ToListAsync())
+                .ToHashSet();
+
+        var versionIdsContaining = (await db.Set<TourVersionItem>()
+            .AsNoTracking()
+            .Where(i => i.ArtifactId == artifactId)
+            .Select(i => i.TourVersionId)
+            .Distinct()
+            .ToListAsync())
+            .ToHashSet();
+
+        var tourIdsContaining = (await db.Set<TourItem>()
+            .AsNoTracking()
+            .Where(i => i.ArtifactId == artifactId)
+            .Select(i => i.TourId)
+            .Distinct()
+            .ToListAsync())
+            .ToHashSet();
+
+        var personalIds = inProgressVisits.Where(v => v.PersonalizedTourId.HasValue).Select(v => v.PersonalizedTourId!.Value).Distinct().ToArray();
+        var personalContaining = new HashSet<Guid>();
+        if (personalIds.Length > 0)
+        {
+            var plans = await db.Set<PersonalizedTour>()
+                .AsNoTracking()
+                .Where(p => personalIds.Contains(p.Id))
+                .Select(p => new { p.Id, p.SnapshotJson })
+                .ToListAsync();
+            foreach (var p in plans)
+            {
+                if (p.SnapshotJson.Contains($"\"artifactId\":{artifactId}", StringComparison.OrdinalIgnoreCase))
+                {
+                    personalContaining.Add(p.Id);
+                }
+            }
+        }
+
+        var impactedVisits = inProgressVisits.Where(v =>
+            !visitedVisitIds.Contains(v.Id) &&
+            ((v.TourVersionId is int vid && versionIdsContaining.Contains(vid)) ||
+             (v.TourVersionId is null && v.TourId is int tid && tourIdsContaining.Contains(tid)) ||
+             (v.PersonalizedTourId is Guid pid && personalContaining.Contains(pid))))
+            .ToList();
+
+        var enrichedTours = affectedTours
+            .Select(at => at with { ActiveVisitCount = impactedVisits.Count(v => v.TourId == at.TourId) })
+            .ToList();
+
+        return new ArtifactTourImpactDto(
+            ArtifactId: artifact.Id,
+            ArtifactName: artifact.Name,
+            AffectedTourCount: enrichedTours.Count,
+            ActiveVisitCount: impactedVisits.Count,
+            AffectedTours: enrichedTours);
+    }
+
+    public async Task NotifyVisitorsOnArtifactUnavailableAsync(int artifactId, string? reason)
+    {
+        if (notifications is null) return;
+
+        var artifact = await db.Artifacts
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .SingleOrDefaultAsync(a => a.Id == artifactId);
+        if (artifact is null) return;
+
+        var now = UtcNow;
+        var inProgressVisits = await db.Visits
+            .AsNoTracking()
+            .Where(v => v.MuseumId == artifact.MuseumId && v.Status == VisitStatus.InProgress)
+            .ToListAsync();
+        if (inProgressVisits.Count == 0) return;
+
+        var activeVisitIds = inProgressVisits.Select(v => v.Id).ToArray();
+        var visitedVisitIds = (await db.Set<VisitItem>()
+            .AsNoTracking()
+            .Where(vi => activeVisitIds.Contains(vi.VisitId) && vi.ArtifactId == artifactId && vi.Status == VisitItemStatuses.Visited)
+            .Select(vi => vi.VisitId)
+            .ToListAsync())
+            .ToHashSet();
+
+        var versionIdsContaining = (await db.Set<TourVersionItem>()
+            .AsNoTracking()
+            .Where(i => i.ArtifactId == artifactId)
+            .Select(i => i.TourVersionId)
+            .Distinct()
+            .ToListAsync())
+            .ToHashSet();
+
+        var tourIdsContaining = (await db.Set<TourItem>()
+            .AsNoTracking()
+            .Where(i => i.ArtifactId == artifactId)
+            .Select(i => i.TourId)
+            .Distinct()
+            .ToListAsync())
+            .ToHashSet();
+
+        var personalIds = inProgressVisits.Where(v => v.PersonalizedTourId.HasValue).Select(v => v.PersonalizedTourId!.Value).Distinct().ToArray();
+        var personalContaining = new HashSet<Guid>();
+        if (personalIds.Length > 0)
+        {
+            var plans = await db.Set<PersonalizedTour>()
+                .AsNoTracking()
+                .Where(p => personalIds.Contains(p.Id))
+                .Select(p => new { p.Id, p.SnapshotJson })
+                .ToListAsync();
+            foreach (var p in plans)
+            {
+                if (p.SnapshotJson.Contains($"\"artifactId\":{artifactId}", StringComparison.OrdinalIgnoreCase))
+                {
+                    personalContaining.Add(p.Id);
+                }
+            }
+        }
+
+        var reasonText = string.IsNullOrWhiteSpace(reason)
+            ? (string.IsNullOrWhiteSpace(artifact.UnavailableReason) ? "tạm bảo trì / ngừng trưng bày" : artifact.UnavailableReason)
+            : reason.Trim();
+
+        foreach (var v in inProgressVisits)
+        {
+            if (visitedVisitIds.Contains(v.Id)) continue;
+            var matched = (v.TourVersionId is int vid && versionIdsContaining.Contains(vid))
+                || (v.TourVersionId is null && v.TourId is int tid && tourIdsContaining.Contains(tid))
+                || (v.PersonalizedTourId is Guid pid && personalContaining.Contains(pid));
+            if (!matched) continue;
+
+            await notifications.NotifyUserAsync(
+                v.VisitorId,
+                NotificationTypes.TourArtifactMaintenance,
+                $"Trạm \"{artifact.Name}\" tạm bảo trì",
+                $"Hiện vật \"{artifact.Name}\" hiện đang {reasonText}. Hệ thống đã miễn trạm này và chuyển sang điểm dừng tiếp theo để bạn tiếp tục hoàn thành hành trình.",
+                NotificationReferenceTypes.TourVersion,
+                v.TourVersionId?.ToString() ?? v.Id.ToString(),
+                $"/visits/{v.Id}",
+                artifact.MuseumId);
+        }
+    }
+
     public async Task<TourVersion> GetPublicTourVersionAsync(int tourId)
     {
         var tour = await db.Set<Tour>()
@@ -845,7 +1312,8 @@ public class TourService(
             normalizedStatus != TourVersionStatuses.Draft &&
             normalizedStatus != TourVersionStatuses.Submitted &&
             normalizedStatus != TourVersionStatuses.Approved &&
-            normalizedStatus != TourVersionStatuses.Rejected)
+            normalizedStatus != TourVersionStatuses.Rejected &&
+            normalizedStatus != TourVersionStatuses.Withdrawn)
         {
             throw new ExperienceException("Trạng thái lọc hồ sơ không hợp lệ.", 400);
         }
@@ -898,13 +1366,13 @@ public class TourService(
             throw new ExperienceException("Không tìm thấy bảo tàng.", 404);
         }
 
-        var tourIds = await db.Set<Tour>()
+        var museumTours = await db.Set<Tour>()
             .AsNoTracking()
             .Where(t => t.MuseumId == museumId)
-            .Select(t => t.Id)
-            .ToArrayAsync();
+            .Select(t => new { t.Id, t.OperationalStatus })
+            .ToListAsync();
 
-        if (tourIds.Length == 0)
+        if (museumTours.Count == 0)
         {
             return new TourVersionStatusSummaryDto(
                 MuseumId: museumId,
@@ -915,14 +1383,26 @@ public class TourService(
                 ApprovedCount: 0,
                 PublicCount: 0,
                 ScheduledApprovalCount: 0,
-                RejectedCount: 0);
+                RejectedCount: 0,
+                WithdrawnCount: 0,
+                PausedTourCount: 0,
+                ArchivedTourCount: 0);
         }
 
-        var versions = await db.Set<TourVersion>()
-            .AsNoTracking()
-            .Where(v => tourIds.Contains(v.TourId))
-            .Select(v => new { v.TourId, v.Status, v.PublicAt })
-            .ToListAsync();
+        var archivedCount = museumTours.Count(t => t.OperationalStatus == TourOperationalStatuses.Archived);
+        var pausedCount = museumTours.Count(t => t.OperationalStatus == TourOperationalStatuses.Paused);
+        var activeTourIds = museumTours
+            .Where(t => t.OperationalStatus != TourOperationalStatuses.Archived)
+            .Select(t => t.Id)
+            .ToArray();
+
+        var versions = activeTourIds.Length == 0
+            ? []
+            : await db.Set<TourVersion>()
+                .AsNoTracking()
+                .Where(v => activeTourIds.Contains(v.TourId))
+                .Select(v => new { v.TourId, v.Status, v.PublicAt })
+                .ToListAsync();
 
         var now = UtcNow;
         var draftCount = versions.Count(v => v.Status == TourVersionStatuses.Draft);
@@ -935,17 +1415,21 @@ public class TourService(
             .Count();
         var scheduledCount = versions.Count(v => v.Status == TourVersionStatuses.Approved && v.PublicAt != null && v.PublicAt > now);
         var rejectedCount = versions.Count(v => v.Status == TourVersionStatuses.Rejected);
+        var withdrawnCount = versions.Count(v => v.Status == TourVersionStatuses.Withdrawn);
 
         return new TourVersionStatusSummaryDto(
             MuseumId: museumId,
-            TotalTours: tourIds.Length,
+            TotalTours: activeTourIds.Length,
             TotalVersions: versions.Count,
             DraftCount: draftCount,
             SubmittedCount: submittedCount,
             ApprovedCount: approvedCount,
             PublicCount: publicCount,
             ScheduledApprovalCount: scheduledCount,
-            RejectedCount: rejectedCount);
+            RejectedCount: rejectedCount,
+            WithdrawnCount: withdrawnCount,
+            PausedTourCount: pausedCount,
+            ArchivedTourCount: archivedCount);
     }
 
     public async Task<TourVersion> CloneVersionToDraftAsync(int versionId, Guid user, bool admin)
@@ -1108,13 +1592,13 @@ public class TourService(
 
         var now = UtcNow;
 
-        // Lấy tất cả phiên bản đã duyệt & tới giờ công bố của bảo tàng, sau đó chọn bản VersionNo lớn nhất cho mỗi TourId.
+        // Lấy tất cả phiên bản đã duyệt & tới giờ công bố của bảo tàng (chỉ lấy tuyến Đang hoạt động), sau đó chọn bản VersionNo lớn nhất cho mỗi TourId.
         var publicVersions = await db.Set<TourVersion>()
             .AsNoTracking()
-            .Include(v => v.Items.Where(i => db.Artifacts.Any(a => a.Id == i.ArtifactId)).OrderBy(i => i.OrderNo))
+            .Include(v => v.Items.OrderBy(i => i.OrderNo))
             .Where(v => v.Status == TourVersionStatuses.Approved &&
                         v.PublicAt <= now &&
-                        db.Set<Tour>().Any(t => t.Id == v.TourId && t.MuseumId == museumId))
+                        db.Set<Tour>().Any(t => t.Id == v.TourId && t.MuseumId == museumId && t.OperationalStatus == TourOperationalStatuses.Active))
             .ToListAsync();
 
         var latestByTour = publicVersions
@@ -1490,6 +1974,7 @@ public class TourService(
         var artifacts = allArtifactIds.Length == 0
             ? []
             : await db.Artifacts
+                .IgnoreQueryFilters()
                 .AsNoTracking()
                 .Include(a => a.Gallery)
                 .Include(a => a.ArtifactTopics)
@@ -1541,6 +2026,11 @@ public class TourService(
                                 .Select(at => at.Topic.Name)
                                 .ToList() ?? [];
 
+                            var isAvailable = art.IsActive && art.DeletedAt is null;
+                            var unavailableReason = isAvailable
+                                ? null
+                                : (art.DeletedAt is not null ? "Hiện vật đã ngừng trưng bày" : (art.UnavailableReason ?? "Tạm bảo trì / ngừng trưng bày"));
+
                             return new TourVersionStopDetailDto(
                                 OrderNo: i.OrderNo,
                                 ArtifactId: i.ArtifactId,
@@ -1549,7 +2039,9 @@ public class TourService(
                                 QrCode: art.QrCode,
                                 GalleryId: art.GalleryId,
                                 GalleryName: art.Gallery?.Name,
-                                TopicNames: topics);
+                                TopicNames: topics,
+                                IsAvailable: isAvailable,
+                                UnavailableReason: unavailableReason);
                         }
 
                         return new TourVersionStopDetailDto(
@@ -1560,9 +2052,13 @@ public class TourService(
                             QrCode: null,
                             GalleryId: null,
                             GalleryName: null,
-                            TopicNames: []);
+                            TopicNames: [],
+                            IsAvailable: false,
+                            UnavailableReason: "Hiện vật không còn tồn tại");
                     })
                     .ToList();
+
+                var unavailableStopCount = stops.Count(s => !s.IsAvailable);
 
                 return new TourVersionReviewItemDto(
                     VersionId: v.Id,
@@ -1586,7 +2082,12 @@ public class TourService(
                     Stops: stops,
                     ActiveVisitorCount: activeCount,
                     CompletedVisitCount: completedCount,
-                    TitleEn: v.TitleEn, DescriptionEn: v.DescriptionEn);
+                    TitleEn: v.TitleEn,
+                    DescriptionEn: v.DescriptionEn,
+                    UnavailableStopCount: unavailableStopCount,
+                    WithdrawnBy: v.WithdrawnBy,
+                    WithdrawnAt: v.WithdrawnAt,
+                    WithdrawReason: v.WithdrawReason);
             })
             .ToList();
     }

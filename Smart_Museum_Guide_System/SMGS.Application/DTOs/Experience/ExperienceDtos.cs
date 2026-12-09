@@ -10,6 +10,10 @@ public record UpdateTourRequest([Range(1, int.MaxValue)] int Revision, [Required
 public record CreateTourVersionRequest(int? CopyFromVersionId, TourRequest? Content);
 public record ApproveTourVersionRequest(DateTime? PublicAt, [StringLength(1000)] string? Note);
 public record RejectTourVersionRequest([Required, StringLength(1000)] string Note);
+public record WithdrawTourVersionRequest([Required, StringLength(1000)] string Reason, bool StopActiveVisits = false);
+public record UpdateTourOperationalStatusRequest([Required, StringLength(20)] string OperationalStatus, [StringLength(1000)] string? Reason = null, bool StopActiveVisits = false);
+public record AffectedTourInfoDto(int TourId, string Title, int VersionNo, int ActiveVisitCount);
+public record ArtifactTourImpactDto(int ArtifactId, string ArtifactName, int AffectedTourCount, int ActiveVisitCount, IReadOnlyList<AffectedTourInfoDto> AffectedTours);
 public record TourVersionStopDetailDto(
     int OrderNo,
     int ArtifactId,
@@ -18,7 +22,9 @@ public record TourVersionStopDetailDto(
     string? QrCode,
     int? GalleryId,
     string? GalleryName,
-    IReadOnlyList<string> TopicNames);
+    IReadOnlyList<string> TopicNames,
+    bool IsAvailable = true,
+    string? UnavailableReason = null);
 public record TourVersionReviewItemDto(
     int VersionId,
     int TourId,
@@ -40,7 +46,8 @@ public record TourVersionReviewItemDto(
     int StopCount,
     IReadOnlyList<TourVersionStopDetailDto> Stops,
     int ActiveVisitorCount = 0,
-    int CompletedVisitCount = 0, string? TitleEn = null, string? DescriptionEn = null);
+    int CompletedVisitCount = 0, string? TitleEn = null, string? DescriptionEn = null,
+    int UnavailableStopCount = 0, Guid? WithdrawnBy = null, DateTime? WithdrawnAt = null, string? WithdrawReason = null);
 public record TourVersionStatusSummaryDto(
     int MuseumId,
     int TotalTours,
@@ -50,7 +57,10 @@ public record TourVersionStatusSummaryDto(
     int ApprovedCount,
     int PublicCount,
     int ScheduledApprovalCount,
-    int RejectedCount);
+    int RejectedCount,
+    int WithdrawnCount = 0,
+    int PausedTourCount = 0,
+    int ArchivedTourCount = 0);
 public record TourVersionStopReorderDto(
     int ArtifactId,
     string ArtifactName,
@@ -122,10 +132,20 @@ public record ScanResult(long RecognitionId, int ArtifactId, int? VisitId, DateT
     public int PointsAwarded { get; init; }
     public IReadOnlyList<EarnedBadge> NewBadges { get; init; } = [];
 }
-public record ProgressStop(int ArtifactId, int OrderNo, DateTime? LastVisitedAt, string? ArtifactName = null);
+public record ProgressStop(
+    int ArtifactId,
+    int OrderNo,
+    DateTime? LastVisitedAt,
+    string? ArtifactName = null,
+    bool IsAvailable = true,
+    string? UnavailableReason = null,
+    string StopStatus = "pending");
 public record VisitProgress(int VisitId, int? TourId, string Status, IReadOnlyList<ProgressStop> Stops, int? NextArtifactId, int? TourVersionId = null, int? TourVersionNo = null)
 {
     public Guid? PersonalizedTourId { get; init; }
+    public string? CompletionType { get; init; }
+    public string? EndReason { get; init; }
+    public int UnavailableStopCount { get; init; }
 }
 public record VisitorLocation(long RecognitionId, int ArtifactId, DateTime RecognizedAt);
 public record VisitorRoute(int MapId, int Revision, int FromArtifactId, int ToArtifactId, RouteResult Route);

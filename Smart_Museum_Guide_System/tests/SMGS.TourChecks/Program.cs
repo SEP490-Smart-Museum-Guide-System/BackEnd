@@ -67,10 +67,16 @@ var compareAttr = typeof(TourController).GetMethod(nameof(TourController.Compare
 var saveRouteAttr = typeof(TourController).GetMethod(nameof(TourController.SaveRoute))!.GetCustomAttribute<AuthorizeAttribute>()!;
 var deleteTourAttr = typeof(TourController).GetMethod(nameof(TourController.Delete))!.GetCustomAttribute<AuthorizeAttribute>()!;
 var deleteDraftAttr = typeof(TourController).GetMethod(nameof(TourController.DeleteVersionDraft))!.GetCustomAttribute<AuthorizeAttribute>()!;
+var withdrawAttr = typeof(TourController).GetMethod(nameof(TourController.WithdrawVersion))!.GetCustomAttribute<AuthorizeAttribute>()!;
+var opStatusAttr = typeof(TourController).GetMethod(nameof(TourController.UpdateOperationalStatus))!.GetCustomAttribute<AuthorizeAttribute>()!;
+var impactAttr = typeof(TourController).GetMethod(nameof(TourController.ArtifactImpact))!.GetCustomAttribute<AuthorizeAttribute>()!;
 var abandonVisitAttr = typeof(VisitProgressController).GetCustomAttribute<AuthorizeAttribute>()!;
 
 Check(approveAttr.Roles == RoleNames.Admin + "," + RoleNames.Curator, "TC-015: ApproveVersion requires Curator or Admin role");
 Check(rejectAttr.Roles == RoleNames.Admin + "," + RoleNames.Curator, "TC-015: RejectVersion requires Curator or Admin role");
+Check(withdrawAttr.Roles == RoleNames.Admin + "," + RoleNames.Curator, "TC-036: WithdrawVersion requires Curator or Admin role");
+Check(opStatusAttr.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator, "TC-038: UpdateOperationalStatus requires Admin, MuseumStaff or Curator role");
+Check(impactAttr.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator, "TC-034: ArtifactImpact requires Admin, MuseumStaff or Curator role");
 Check(submitAttr.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff, "TC-015: SubmitVersion requires MuseumStaff or Admin role");
 Check(createDraftAttr.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff, "TC-015: CreateVersionDraft requires MuseumStaff or Admin role");
 Check(updateDraftAttr.Roles == RoleNames.Admin + "," + RoleNames.MuseumStaff, "TC-015: UpdateVersionDraft requires MuseumStaff or Admin role");
@@ -237,6 +243,25 @@ Check(
     fbNoMatch.FallbackSuggestion?.TourVersionId == 301 &&
     !string.IsNullOrWhiteSpace(fbNoMatch.FallbackExplanation),
     "TC-018: NO_INTEREST_MATCH fallback suggests the most popular fitting tour with explanation");
+
+// TC-036 (Unit): Kiểm chứng Domain TourVersion.Withdraw() yêu cầu trạng thái Approved và lý do bắt buộc.
+{
+    var sampleVer = new TourVersion { Id = 900, TourId = 90, VersionNo = 2, Title = "Sample", Status = TourVersionStatuses.Draft, CreatedBy = Guid.NewGuid() };
+    var threwDraft = false;
+    try { sampleVer.Withdraw(Guid.NewGuid(), "Lỗi sai", DateTime.UtcNow); } catch (InvalidOperationException) { threwDraft = true; }
+    Check(threwDraft, "TC-036: Cannot withdraw a draft version");
+
+    sampleVer.Submit(sampleVer.CreatedBy, DateTime.UtcNow);
+    var cur = Guid.NewGuid();
+    sampleVer.Approve(cur, DateTime.UtcNow, null, DateTime.UtcNow);
+    var threwBlank = false;
+    try { sampleVer.Withdraw(cur, "   ", DateTime.UtcNow); } catch (ArgumentException) { threwBlank = true; }
+    Check(threwBlank, "TC-036: Withdraw requires non-empty reason");
+
+    sampleVer.Withdraw(cur, "Sai thông tin lịch sử nghiêm trọng", DateTime.UtcNow);
+    Check(sampleVer.Status == TourVersionStatuses.Withdrawn && !sampleVer.IsPublicAt(DateTime.UtcNow) && sampleVer.WithdrawReason == "Sai thông tin lịch sử nghiêm trọng",
+        "TC-036: Approved version transitions to Withdrawn and is no longer public");
+}
 
 // TC-028 (Unit/InMemory): Kiểm chứng quy tắc tự động hủy lượt tham quan bỏ dở theo chu kỳ 1 ngày (24h / hết hạn MuseumPass).
 {
@@ -780,7 +805,151 @@ try
         !await Run(db => db.Tours.AnyAsync(t => t.Id == createdTour.Id)),
         "TC-028: Curator can remove tour once abandoned stale visits have expired");
 
-    Console.WriteLine("WF-02 database & E2E checks passed (all TC-014..TC-028 verified against PostgreSQL).");
+    // -------------------------------------------------------------------------
+    // TC-029 .. TC-038: Quản lý trạng thái hành trình, thu hồi phiên bản & xử lý hiện vật bảo trì
+    // -------------------------------------------------------------------------
+    // Renew MuseumPass for visitorA so guided tours can start in this test block.
+    await Run(async db =>
+    {
+        var prod = await db.CommerceProducts.FirstAsync(p => p.MuseumId == museum.Id && p.Kind == "digital");
+        var order2 = new PurchaseOrder
+        {
+            Id = Guid.NewGuid(), MuseumId = museum.Id, ProductId = prod.Id, BuyerId = visitorA,
+            ProductName = prod.Name, ProductKind = "digital", Amount = prod.Price, Currency = "VND",
+            Seats = 1, ValidityHours = 24, VisitDate = DateOnly.FromDateTime(clock.Now.UtcDateTime),
+            ResourceIdsJson = "[]", BuyerName = "Visitor A", BuyerDetailsJson = "{}", Status = "paid",
+            CreatedAt = clock.Now.UtcDateTime, PaidAt = clock.Now.UtcDateTime, ExpiresAt = clock.Now.UtcDateTime.AddHours(24)
+        };
+        db.PurchaseOrders.Add(order2);
+        db.MuseumPasses.Add(new MuseumPass
+        {
+            Id = Guid.NewGuid(), OrderId = order2.Id, UserId = visitorA,
+            ClaimedAt = clock.Now.UtcDateTime, RevokedAt = clock.Now.UtcDateTime.AddHours(24)
+        });
+        await db.SaveChangesAsync();
+        return true;
+    });
+
+    var maintTour = await Run(db => Tours(db).CreateAsync(
+        museum.Id,
+        new TourRequest("Tuyến bảo trì test", "Mô tả", 20, [art1.Id, art2.Id, art3.Id]),
+        staff,
+        false));
+    var mv1 = (await Run(db => Tours(db).ListVersionsAsync(maintTour.Id, staff, false))).Single();
+    await Run(db => Tours(db).SubmitVersionAsync(mv1.Id, staff, false));
+    await Run(db => Tours(db).ApproveVersionAsync(mv1.Id, new ApproveTourVersionRequest(clock.Now.UtcDateTime.AddMinutes(-1), null), curator, false));
+
+    // Visitor A starts v1 and scans stop #1 (art1)
+    var visitMaint = await Run(db => Progress(db).StartVisitAsync(
+        visitorA,
+        new StartVisitRequestDto { MuseumId = museum.Id, TourId = maintTour.Id }));
+    await Run(db => Recognition(db).RecordQrAsync(new ScanQrRequest(art1.QrCode!, visitMaint.Id, Guid.NewGuid()), visitorA));
+
+    // Staff puts art2 into maintenance (IsActive = false)
+    await Run(async db =>
+    {
+        var a2 = await db.Artifacts.SingleAsync(a => a.Id == art2.Id);
+        a2.IsActive = false;
+        a2.UnavailableReason = "Đang bảo trì kỹ thuật";
+        await db.SaveChangesAsync();
+        return true;
+    });
+
+    // TC-029 & TC-030: art1 stays visited, art2 is marked unavailable, NextArtifactId skips art2 -> art3
+    var progMaint = await Run(db => Progress(db).GetProgressAsync(visitorA, visitMaint.Id));
+    Check(
+        progMaint.Stops.Single(s => s.ArtifactId == art1.Id).StopStatus == VisitItemStatuses.Visited &&
+        progMaint.Stops.Single(s => s.ArtifactId == art2.Id).StopStatus == "unavailable" &&
+        !progMaint.Stops.Single(s => s.ArtifactId == art2.Id).IsAvailable &&
+        progMaint.NextArtifactId == art3.Id &&
+        progMaint.UnavailableStopCount == 1,
+        "TC-029/030: Maintenance stop is marked unavailable, NextArtifactId skips to art3, visited stop preserved");
+
+    // TC-031: Scanning QR of inactive art2 is rejected (409)
+    await Reject(
+        () => Run(db => Recognition(db).RecordQrAsync(new ScanQrRequest(art2.QrCode!, visitMaint.Id, Guid.NewGuid()), visitorA)),
+        409,
+        "TC-031: Scanning QR of an artifact under maintenance is rejected");
+
+    // TC-034: New visitor cannot start tour with maintenance artifact & recommendations exclude it
+    await Reject(
+        () => Run(db => Progress(db).StartVisitAsync(visitorB, new StartVisitRequestDto { MuseumId = museum.Id, TourId = maintTour.Id })),
+        409,
+        "TC-034: New visitor blocked from starting tour containing maintenance artifact");
+    var recDuringMaint = await Run(db => Tours(db).RecommendAsync(museum.Id, new TourRecommendRequest(null, 60), visitorB));
+    Check(!recDuringMaint.Recommendations.Any(r => r.TourId == maintTour.Id),
+        "TC-034: Tour with maintenance artifact is excluded from recommendations");
+
+    // Visitor A scans remaining available stop art3, then completes tour -> WithExemptions & immutable visit_items
+    await Run(db => Recognition(db).RecordQrAsync(new ScanQrRequest(art3.QrCode!, visitMaint.Id, Guid.NewGuid()), visitorA));
+    var completedMaint = await Run(db => Progress(db).CompleteTourAsync(visitorA, visitMaint.Id));
+    Check(
+        completedMaint.Status == VisitStatus.Completed &&
+        completedMaint.CompletionType == VisitCompletionTypes.WithExemptions,
+        "TC-029: Visitor completes tour with exempted maintenance stop");
+
+    // TC-033: Reopen art2 -> historical completed visit STILL keeps art2 as exempted (immutable!)
+    await Run(async db =>
+    {
+        var a2 = await db.Artifacts.SingleAsync(a => a.Id == art2.Id);
+        a2.IsActive = true;
+        a2.UnavailableReason = null;
+        await db.SaveChangesAsync();
+        return true;
+    });
+    var histAfterReopen = await Run(db => Progress(db).GetProgressAsync(visitorA, visitMaint.Id));
+    Check(
+        histAfterReopen.Stops.Single(s => s.ArtifactId == art2.Id).StopStatus == VisitItemStatuses.Exempted &&
+        histAfterReopen.CompletionType == VisitCompletionTypes.WithExemptions,
+        "TC-033: Reopening maintenance artifact never mutates already-completed visit history");
+
+    // TC-032: 0 stops visited + 100% stops under maintenance -> completion blocked (409 anti-cheat)
+    var zeroVisit = await Run(db => Progress(db).StartVisitAsync(
+        visitorA,
+        new StartVisitRequestDto { MuseumId = museum.Id, TourId = maintTour.Id }));
+    await Run(async db =>
+    {
+        foreach (var a in await db.Artifacts.Where(x => x.Id == art1.Id || x.Id == art2.Id || x.Id == art3.Id).ToListAsync())
+            a.IsActive = false;
+        await db.SaveChangesAsync();
+        return true;
+    });
+    await Reject(
+        () => Run(db => Progress(db).CompleteTourAsync(visitorA, zeroVisit.Id)),
+        409,
+        "TC-032: Cannot complete tour with 0 visited stops even when all stops are under maintenance");
+    var abandonedZero = await Run(db => Progress(db).AbandonTourAsync(visitorA, zeroVisit.Id));
+    Check(abandonedZero.EndReason == VisitEndReasons.VisitorCancelled, "TC-032: Visitor cancel records VisitorCancelled end reason");
+    await Run(async db =>
+    {
+        foreach (var a in await db.Artifacts.Where(x => x.Id == art1.Id || x.Id == art2.Id || x.Id == art3.Id).ToListAsync())
+            a.IsActive = true;
+        await db.SaveChangesAsync();
+        return true;
+    });
+
+    // TC-036 & TC-037: Publish v2, visitor starts v2, Curator withdraws v2 with StopActiveVisits=true -> falls back to v1 & visit ends with EndedByMuseum
+    var mv2 = await Run(db => Tours(db).CreateVersionDraftAsync(maintTour.Id, new CreateTourVersionRequest(mv1.Id, new TourRequest("Tuyến bảo trì v2", "Mô tả v2", 25, [art1.Id, art2.Id])), staff, false));
+    await Run(db => Tours(db).SubmitVersionAsync(mv2.Id, staff, false));
+    await Run(db => Tours(db).ApproveVersionAsync(mv2.Id, new ApproveTourVersionRequest(clock.Now.UtcDateTime.AddMinutes(-1), null), curator, false));
+    var visitV2 = await Run(db => Progress(db).StartVisitAsync(visitorA, new StartVisitRequestDto { MuseumId = museum.Id, TourId = maintTour.Id }));
+    Check(visitV2.TourVersionId == mv2.Id, "TC-036: New visitor starts latest v2 before withdrawal");
+
+    await Run(db => Tours(db).WithdrawVersionAsync(mv2.Id, new WithdrawTourVersionRequest("Sai thông tin lịch sử", StopActiveVisits: true), curator, false));
+    var pubAfterWithdraw = await Run(db => Tours(db).GetPublicTourVersionAsync(maintTour.Id));
+    Check(pubAfterWithdraw.Id == mv1.Id, "TC-036: Withdrawing v2 automatically rolls public version back to v1");
+    var endedV2Visit = await Run(db => db.Visits.AsNoTracking().SingleAsync(v => v.Id == visitV2.Id));
+    Check(endedV2Visit.Status == VisitStatus.Abandoned && endedV2Visit.EndReason == VisitEndReasons.EndedByMuseum,
+        "TC-037: Withdraw with StopActiveVisits marks active visit Abandoned with EndReason=EndedByMuseum");
+
+    // TC-038: Archive tour preserves historical visits & blocks new starts
+    await Run(db => Tours(db).UpdateOperationalStatusAsync(maintTour.Id, new UpdateTourOperationalStatusRequest(TourOperationalStatuses.Archived, "Đóng tuyến cũ"), curator, false, true));
+    await Reject(
+        () => Run(db => Progress(db).StartVisitAsync(visitorA, new StartVisitRequestDto { MuseumId = museum.Id, TourId = maintTour.Id })),
+        409,
+        "TC-038: Archived tour blocks new visitor starts while preserving historical visits");
+
+    Console.WriteLine("WF-02 database & E2E checks passed (all TC-014..TC-038 verified against PostgreSQL).");
 }
 finally
 {

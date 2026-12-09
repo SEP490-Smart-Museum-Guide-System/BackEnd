@@ -17,9 +17,13 @@ public static class VisitorExperienceConfiguration
         });
         b.Entity<Visit>().HasOne<PersonalizedTour>().WithMany().HasForeignKey(x => x.PersonalizedTourId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<Visit>().ToTable(t => t.HasCheckConstraint("CK_visits_one_itinerary", "\"TourId\" IS NULL OR \"PersonalizedTourId\" IS NULL"));
+        b.Entity<Artifact>(e => {
+            e.Property(x => x.UnavailableReason).HasMaxLength(500);
+        });
         b.Entity<Tour>(e => {
             e.ToTable("tours"); e.Property(x => x.Title).HasMaxLength(200); e.Property(x => x.Description).HasMaxLength(4000);
-            e.Property(x => x.Status).HasMaxLength(20); e.Property(x => x.Revision).IsConcurrencyToken();
+            e.Property(x => x.Status).HasMaxLength(20); e.Property(x => x.OperationalStatus).HasMaxLength(20).HasDefaultValue("active");
+            e.Property(x => x.Revision).IsConcurrencyToken();
             e.HasOne<Museum>().WithMany().HasForeignKey(x => x.MuseumId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.Restrict);
             e.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.TourId).OnDelete(DeleteBehavior.Cascade);
@@ -36,11 +40,13 @@ public static class VisitorExperienceConfiguration
             e.Property(x => x.Description).HasMaxLength(4000);
             e.Property(x => x.Status).IsRequired().HasMaxLength(20);
             e.Property(x => x.ReviewNote).HasMaxLength(1000);
+            e.Property(x => x.WithdrawReason).HasMaxLength(1000);
             e.HasIndex(x => new { x.TourId, x.VersionNo }).IsUnique();
             e.HasIndex(x => new { x.TourId, x.Status, x.PublicAt });
             e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.SubmittedBy).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.ReviewedBy).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.WithdrawnBy).OnDelete(DeleteBehavior.Restrict);
             e.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.TourVersionId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<TourVersionItem>(e => {
@@ -60,10 +66,16 @@ public static class VisitorExperienceConfiguration
             e.HasOne<TourVersion>().WithMany().HasForeignKey(x => x.TourVersionId).OnDelete(DeleteBehavior.Restrict);
         });
         // Legacy Visit.TourId values have never been enforced; a migration must reconcile these before adding the FK.
+        b.Entity<Visit>(e => {
+            e.Property(x => x.CompletionType).HasMaxLength(30);
+            e.Property(x => x.EndReason).HasMaxLength(30);
+        });
         b.Entity<Visit>().HasOne<Tour>().WithMany().HasForeignKey(x => x.TourId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<Visit>().HasOne<TourVersion>().WithMany().HasForeignKey(x => x.TourVersionId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<VisitItem>(e => {
             e.ToTable("visit_items"); e.HasIndex(x => new { x.VisitId, x.ArtifactId }).IsUnique();
+            e.Property(x => x.Status).HasMaxLength(20).HasDefaultValue("visited");
+            e.Property(x => x.ExemptReason).HasMaxLength(500);
             e.HasOne<Visit>().WithMany().HasForeignKey(x => x.VisitId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<Artifact>().WithMany().HasForeignKey(x => x.ArtifactId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<TourItem>().WithMany().HasForeignKey(x => x.TourItemId).OnDelete(DeleteBehavior.Restrict);

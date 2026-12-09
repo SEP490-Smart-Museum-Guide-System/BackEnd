@@ -24,6 +24,8 @@ public static class NotificationTypes
     public const string TourSubmitted = "TOUR_SUBMITTED";
     public const string TourApproved = "TOUR_APPROVED";
     public const string TourRejected = "TOUR_REJECTED";
+    public const string TourWithdrawn = "TOUR_WITHDRAWN";
+    public const string TourArtifactMaintenance = "TOUR_ARTIFACT_MAINTENANCE";
     public const string PaymentSucceeded = "PAYMENT_SUCCEEDED";
     public const string FeedbackResponded = "FEEDBACK_RESPONDED";
     public const string ComplaintCreated = "COMPLAINT_CREATED";

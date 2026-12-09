@@ -13,7 +13,7 @@ public interface IArtifactService
     Task<ResponseDto<ArtifactResponseDto>> CreateAsync(CreateArtifactRequestDto dto, Guid? createdBy = null);
     Task<ResponseDto<ArtifactResponseDto>> UpdateAsync(int id, UpdateArtifactRequestDto dto);
     Task<ResponseDto<object>> DeleteAsync(int id);
-    Task<ResponseDto<object>> SetActiveAsync(int id, bool active);
+    Task<ResponseDto<object>> SetActiveAsync(int id, bool active, string? unavailableReason = null, DateTime? expectedReturnAt = null);
 
     /// <summary>
     /// Lấy ảnh QR code (PNG bytes) cho hiện vật theo ID.

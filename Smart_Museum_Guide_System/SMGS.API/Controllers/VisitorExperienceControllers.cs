@@ -87,6 +87,12 @@ public class TourController(ITourService service) : ExperienceControllerBase
     public async Task<IActionResult> ApproveVersion(int versionId, ApproveTourVersionRequest request) => Result(await service.ApproveVersionAsync(versionId, request, UserId, Admin));
     [HttpPost("versions/{versionId:int}/reject"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.Curator)]
     public async Task<IActionResult> RejectVersion(int versionId, RejectTourVersionRequest request) => Result(await service.RejectVersionAsync(versionId, request, UserId, Admin));
+    [HttpPost("versions/{versionId:int}/withdraw"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.Curator)]
+    public async Task<IActionResult> WithdrawVersion(int versionId, WithdrawTourVersionRequest request) => Result(await service.WithdrawVersionAsync(versionId, request, UserId, Admin));
+    [HttpPut("{id:int}/operational-status"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator)]
+    public async Task<IActionResult> UpdateOperationalStatus(int id, UpdateTourOperationalStatusRequest request) => Result(await service.UpdateOperationalStatusAsync(id, request, UserId, Admin, User.IsInRole(RoleNames.Curator)));
+    [HttpGet("artifact-impact/{artifactId:int}"), Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator)]
+    public async Task<IActionResult> ArtifactImpact(int artifactId) => Result(await service.GetArtifactImpactAsync(artifactId, UserId, Admin));
 
     // WF-02 (F05): Gợi ý tour theo sở thích + thời gian & lưu lộ trình (SavedRoute)
     [HttpPost("recommendations"), AllowAnonymous]

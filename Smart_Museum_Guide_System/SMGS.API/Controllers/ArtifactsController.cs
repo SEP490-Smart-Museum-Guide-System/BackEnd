@@ -131,6 +131,12 @@ public class ArtifactsController(
     {
         await EnsureManagement(id);
         var response = await artifactService.DeleteAsync(id);
+        if (response.StatusCode is >= 200 and < 300)
+        {
+            var tourService = HttpContext.RequestServices.GetService<ITourService>();
+            if (tourService is not null)
+                await tourService.NotifyVisitorsOnArtifactUnavailableAsync(id, "Hiện vật đã ngừng trưng bày");
+        }
         return StatusCode(response.StatusCode, response);
     }
 
@@ -139,13 +145,21 @@ public class ArtifactsController(
     public async Task<IActionResult> SetVisibility(int id, [FromBody] ArtifactVisibilityRequest request)
     {
         await EnsureManagement(id);
-        var response = await artifactService.SetActiveAsync(id, request.IsVisible);
+        var response = await artifactService.SetActiveAsync(id, request.IsVisible, request.Reason, request.ExpectedReturnAt);
+        if (response.StatusCode is >= 200 and < 300 && !request.IsVisible)
+        {
+            var tourService = HttpContext.RequestServices.GetService<ITourService>();
+            if (tourService is not null)
+                await tourService.NotifyVisitorsOnArtifactUnavailableAsync(id, request.Reason);
+        }
         return StatusCode(response.StatusCode, response);
     }
 
     public sealed class ArtifactVisibilityRequest
     {
         public required bool IsVisible { get; init; }
+        public string? Reason { get; init; }
+        public DateTime? ExpectedReturnAt { get; init; }
     }
 
     // ────────────────────────────────────────────────────────────

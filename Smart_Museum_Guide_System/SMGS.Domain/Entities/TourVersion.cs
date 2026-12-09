@@ -32,11 +32,18 @@ public class TourVersion
     public DateTime? ReviewedAt { get; set; }
     public string? ReviewNote { get; set; }
 
+    public Guid? WithdrawnBy { get; set; }
+    public DateTime? WithdrawnAt { get; set; }
+    public string? WithdrawReason { get; set; }
+
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public int ActiveVisitorCount { get; set; }
 
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public int CompletedVisitCount { get; set; }
+
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public int UnavailableStopCount { get; set; }
 
     public ICollection<TourVersionItem> Items { get; set; } = new List<TourVersionItem>();
 
@@ -98,6 +105,25 @@ public class TourVersion
         ReviewedBy = curatorId;
         ReviewedAt = nowUtc;
         ReviewNote = note.Trim();
+    }
+
+    /// <summary>Curator thu hồi phiên bản đã duyệt (đang công khai hoặc hẹn giờ) kèm lý do bắt buộc.</summary>
+    public void Withdraw(Guid curatorId, string reason, DateTime nowUtc)
+    {
+        if (Status != TourVersionStatuses.Approved)
+        {
+            throw new InvalidOperationException("Chỉ có thể thu hồi phiên bản đang ở trạng thái đã phê duyệt.");
+        }
+
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            throw new ArgumentException("Lý do thu hồi phiên bản là bắt buộc.", nameof(reason));
+        }
+
+        Status = TourVersionStatuses.Withdrawn;
+        WithdrawnBy = curatorId;
+        WithdrawnAt = nowUtc;
+        WithdrawReason = reason.Trim();
     }
 }
 

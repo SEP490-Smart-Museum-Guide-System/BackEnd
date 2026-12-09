@@ -39,6 +39,12 @@ public class Visit
     /// </summary>
     public string Status { get; set; } = VisitStatus.InProgress;
 
+    /// <summary>Phân loại hoàn thành: full | with_exemptions.</summary>
+    public string? CompletionType { get; set; }
+
+    /// <summary>Nguyên nhân kết thúc khi Abandoned: visitor_cancelled | idle_timeout | pass_expired | ended_by_museum.</summary>
+    public string? EndReason { get; set; }
+
     // Navigation
     public Museum? Museum { get; set; }
     public VisitFeedback? Feedback { get; set; }

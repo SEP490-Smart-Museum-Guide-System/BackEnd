@@ -97,6 +97,8 @@ public class VisitService(IVisitRepository visitRepo, IMuseumRepository museumRe
         TourVersionId = v.TourVersionId,
         PersonalizedTourId = v.PersonalizedTourId,
         Status = v.Status,
+        CompletionType = v.CompletionType,
+        EndReason = v.EndReason,
         StartedAt = v.StartedAt,
         CompletedAt = v.CompletedAt,
         HasFeedback = v.Feedback is not null

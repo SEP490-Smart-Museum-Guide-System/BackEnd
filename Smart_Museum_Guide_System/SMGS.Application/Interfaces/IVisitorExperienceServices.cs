@@ -20,6 +20,10 @@ public interface ITourService
     Task<TourVersion> SubmitVersionAsync(int versionId, Guid user, bool admin);
     Task<TourVersion> ApproveVersionAsync(int versionId, ApproveTourVersionRequest request, Guid curator, bool admin);
     Task<TourVersion> RejectVersionAsync(int versionId, RejectTourVersionRequest request, Guid curator, bool admin);
+    Task<TourVersion> WithdrawVersionAsync(int versionId, WithdrawTourVersionRequest request, Guid curator, bool admin);
+    Task<Tour> UpdateOperationalStatusAsync(int tourId, UpdateTourOperationalStatusRequest request, Guid user, bool admin, bool curator);
+    Task<ArtifactTourImpactDto> GetArtifactImpactAsync(int artifactId, Guid user, bool admin);
+    Task NotifyVisitorsOnArtifactUnavailableAsync(int artifactId, string? reason);
     Task<TourVersion> GetPublicTourVersionAsync(int tourId);
     Task<IReadOnlyList<TourVersion>> ListVersionsAsync(int tourId, Guid user, bool admin);
     Task<TourVersionReviewItemDto> GetVersionDetailAsync(int versionId, Guid user, bool admin);

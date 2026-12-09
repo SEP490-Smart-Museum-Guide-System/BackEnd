@@ -133,15 +133,17 @@ public class ArtifactService(
             _ => ResponseDto<object>.Fail("Không tìm thấy hiện vật.", 404)
         };
 
-    public async Task<ResponseDto<object>> SetActiveAsync(int id, bool active)
+    public async Task<ResponseDto<object>> SetActiveAsync(int id, bool active, string? unavailableReason = null, DateTime? expectedReturnAt = null)
     {
         var artifact = await artifactRepo.GetByIdAsync(id);
         if (artifact is null)
             return ResponseDto<object>.Fail("Không tìm thấy hiện vật.", 404);
 
         artifact.IsActive = active;
+        artifact.UnavailableReason = active ? null : (string.IsNullOrWhiteSpace(unavailableReason) ? "Tạm bảo trì / ngừng trưng bày" : unavailableReason.Trim());
+        artifact.ExpectedReturnAt = active ? null : expectedReturnAt;
         await artifactRepo.UpdateAsync(artifact);
-        return ResponseDto<object>.Success(null!, active ? "Đã hiện lại hiện vật." : "Đã ẩn hiện vật.");
+        return ResponseDto<object>.Success(null!, active ? "Đã hiện lại hiện vật." : "Đã chuyển hiện vật sang trạng thái tạm bảo trì / ẩn.");
     }
 
     public async Task<ResponseDto<byte[]>> GetQrCodeImageAsync(int artifactId, string baseUrl)
@@ -282,6 +284,8 @@ public class ArtifactService(
         MapIcon = artifact.MapIcon,
         AccessLevel = artifact.AccessLevel,
         IsActive = artifact.IsActive,
+        UnavailableReason = artifact.UnavailableReason,
+        ExpectedReturnAt = artifact.ExpectedReturnAt,
         CreatedAt = artifact.CreatedAt,
         Topics = MapTopics(artifact),
         Model3D = artifact.Model3D is not null ? Map3D(artifact.Model3D) : null,

@@ -17,6 +17,8 @@ public class ArtifactResponseDto
     public string? MapIcon { get; set; }
     public string AccessLevel { get; set; } = "free";
     public bool IsActive { get; set; }
+    public string? UnavailableReason { get; set; }
+    public DateTime? ExpectedReturnAt { get; set; }
     public DateTime CreatedAt { get; set; }
     public List<ArtifactTopicTagDto> Topics { get; set; } = [];
     public Artifact3DModelResponseDto? Model3D { get; set; }

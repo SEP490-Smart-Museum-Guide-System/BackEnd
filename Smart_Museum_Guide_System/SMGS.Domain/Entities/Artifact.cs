@@ -35,6 +35,8 @@ public class Artifact
     public string AccessLevel { get; set; } = "free";
 
     public bool IsActive { get; set; } = true;
+    public string? UnavailableReason { get; set; }
+    public DateTime? ExpectedReturnAt { get; set; }
     public DateTime? DeletedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public Guid? CreatedBy { get; set; }

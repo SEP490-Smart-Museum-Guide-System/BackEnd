@@ -27,6 +27,8 @@ public class VisitResponseDto
     public int? TourVersionNo { get; set; }
     public Guid? PersonalizedTourId { get; set; }
     public string Status { get; set; } = string.Empty;
+    public string? CompletionType { get; set; }
+    public string? EndReason { get; set; }
     public DateTime StartedAt { get; set; }
     public DateTime? CompletedAt { get; set; }
     public int PointsAwarded { get; set; }

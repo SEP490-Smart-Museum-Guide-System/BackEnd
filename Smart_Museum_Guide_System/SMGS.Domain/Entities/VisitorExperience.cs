@@ -1,3 +1,5 @@
+using SMGS.Domain.Constants;
+
 namespace SMGS.Domain.Entities;
 
 public class Tour
@@ -9,12 +11,15 @@ public class Tour
     public string Description { get; set; } = "";
     public int EstimatedMinutes { get; set; }
     public string Status { get; set; } = "draft";
+    public string OperationalStatus { get; set; } = TourOperationalStatuses.Active;
     public int Revision { get; set; } = 1;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public int ActiveVisitorCount { get; set; }
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public int CompletedVisitCount { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public int UnavailableStopCount { get; set; }
     public ICollection<TourItem> Items { get; set; } = new List<TourItem>();
     public ICollection<TourVersion> Versions { get; set; } = new List<TourVersion>();
 }
@@ -24,6 +29,10 @@ public class TourItem
     public int TourId { get; set; }
     public int ArtifactId { get; set; }
     public int OrderNo { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool IsAvailable { get; set; } = true;
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string? UnavailableReason { get; set; }
 }
 public class VisitItem
 {
@@ -32,6 +41,8 @@ public class VisitItem
     public int ArtifactId { get; set; }
     public int? TourItemId { get; set; }
     public int? TourVersionItemId { get; set; }
+    public string Status { get; set; } = VisitItemStatuses.Visited;
+    public string? ExemptReason { get; set; }
     public DateTime LastVisitedAt { get; set; }
 }
 public class ArtifactDetailView
