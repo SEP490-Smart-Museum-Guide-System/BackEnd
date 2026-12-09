@@ -1391,16 +1391,20 @@ public class TourService(
 
         var archivedCount = museumTours.Count(t => t.OperationalStatus == TourOperationalStatuses.Archived);
         var pausedCount = museumTours.Count(t => t.OperationalStatus == TourOperationalStatuses.Paused);
-        var activeTourIds = museumTours
+        var nonArchivedTourIds = museumTours
             .Where(t => t.OperationalStatus != TourOperationalStatuses.Archived)
             .Select(t => t.Id)
             .ToArray();
+        var activeOperationalTourIds = museumTours
+            .Where(t => t.OperationalStatus == TourOperationalStatuses.Active)
+            .Select(t => t.Id)
+            .ToHashSet();
 
-        var versions = activeTourIds.Length == 0
+        var versions = nonArchivedTourIds.Length == 0
             ? []
             : await db.Set<TourVersion>()
                 .AsNoTracking()
-                .Where(v => activeTourIds.Contains(v.TourId))
+                .Where(v => nonArchivedTourIds.Contains(v.TourId))
                 .Select(v => new { v.TourId, v.Status, v.PublicAt })
                 .ToListAsync();
 
@@ -1409,7 +1413,10 @@ public class TourService(
         var submittedCount = versions.Count(v => v.Status == TourVersionStatuses.Submitted);
         var approvedCount = versions.Count(v => v.Status == TourVersionStatuses.Approved);
         var publicCount = versions
-            .Where(v => v.Status == TourVersionStatuses.Approved && v.PublicAt != null && v.PublicAt <= now)
+            .Where(v => activeOperationalTourIds.Contains(v.TourId)
+                        && v.Status == TourVersionStatuses.Approved
+                        && v.PublicAt != null
+                        && v.PublicAt <= now)
             .Select(v => v.TourId)
             .Distinct()
             .Count();
@@ -1419,7 +1426,7 @@ public class TourService(
 
         return new TourVersionStatusSummaryDto(
             MuseumId: museumId,
-            TotalTours: activeTourIds.Length,
+            TotalTours: museumTours.Count,
             TotalVersions: versions.Count,
             DraftCount: draftCount,
             SubmittedCount: submittedCount,
