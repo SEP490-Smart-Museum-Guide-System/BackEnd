@@ -562,6 +562,8 @@ public class DashboardService(
 
         var totalVisits = await visitsQuery.CountAsync(cancellationToken);
         var completedVisits = await visitsQuery.CountAsync(v => v.Status == VisitStatus.Completed, cancellationToken);
+        var curatedCompletedVisits = await visitsQuery.CountAsync(v => v.Status == VisitStatus.Completed && v.TourId != null, cancellationToken);
+        var personalizedCompletedVisits = await visitsQuery.CountAsync(v => v.Status == VisitStatus.Completed && v.PersonalizedTourId != null, cancellationToken);
         var inProgressVisits = await visitsQuery.CountAsync(v => v.Status == VisitStatus.InProgress, cancellationToken);
         var guidedVisits = await visitsQuery.CountAsync(v => v.TourId != null || v.TourVersionId != null || v.PersonalizedTourId != null, cancellationToken);
         var uniqueVisitors = await visitsQuery.Select(v => v.VisitorId).Distinct().CountAsync(cancellationToken);
@@ -617,7 +619,9 @@ public class DashboardService(
             supportedChat,
             unsupportedChat,
             topScannedArtifacts,
-            topChattedArtifacts);
+            topChattedArtifacts,
+            curatedCompletedVisits,
+            personalizedCompletedVisits);
 
         // 4. Commerce (aligned with CommerceService.Revenue via PaidAt)
         var ordersQuery = db.PurchaseOrders.AsNoTracking().Where(o => o.MuseumId == museumId);

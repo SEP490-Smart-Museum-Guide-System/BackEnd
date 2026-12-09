@@ -179,7 +179,9 @@ public record MuseumVisitsAndEngagementDto(
     int SupportedChatbotAnswers,
     int UnsupportedChatbotAnswers,
     IReadOnlyList<PopularArtifactResponse> TopScannedArtifacts,
-    IReadOnlyList<PopularArtifactResponse> TopChattedArtifacts);
+    IReadOnlyList<PopularArtifactResponse> TopChattedArtifacts,
+    int CuratedCompletedVisits = 0,
+    int PersonalizedCompletedVisits = 0);
 
 public record MuseumCommerceStatsDto(
     int TotalPaidOrders,
