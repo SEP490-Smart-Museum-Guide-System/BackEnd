@@ -388,14 +388,14 @@ public class TourService(
                 .ToArrayAsync();
 
         var artifactLookup = rawArtifactIds.Length == 0
-            ? new Dictionary<int, (bool IsActive, DateTime? DeletedAt, string? UnavailableReason)>()
+            ? new Dictionary<int, (string Name, bool IsActive, DateTime? DeletedAt, string? UnavailableReason)>()
             : (await db.Artifacts
                 .IgnoreQueryFilters()
                 .AsNoTracking()
                 .Where(a => rawArtifactIds.Contains(a.Id) && a.MuseumId == tour.MuseumId)
-                .Select(a => new { a.Id, a.IsActive, a.DeletedAt, a.UnavailableReason })
+                .Select(a => new { a.Id, a.Name, a.IsActive, a.DeletedAt, a.UnavailableReason })
                 .ToListAsync())
-                .ToDictionary(a => a.Id, a => (a.IsActive, a.DeletedAt, a.UnavailableReason));
+                .ToDictionary(a => a.Id, a => (a.Name, a.IsActive, a.DeletedAt, a.UnavailableReason));
 
         var unavailableCount = 0;
         foreach (var aid in rawArtifactIds)
@@ -414,19 +414,26 @@ public class TourService(
 
         foreach (var item in tour.Items)
         {
-            if (artifactLookup.TryGetValue(item.ArtifactId, out var info) && info.IsActive && info.DeletedAt is null)
+            if (artifactLookup.TryGetValue(item.ArtifactId, out var info))
             {
-                item.IsAvailable = true;
-                item.UnavailableReason = null;
+                item.ArtifactName = info.Name;
+                if (info.IsActive && info.DeletedAt is null)
+                {
+                    item.IsAvailable = true;
+                    item.UnavailableReason = null;
+                }
+                else
+                {
+                    item.IsAvailable = false;
+                    item.UnavailableReason = info.DeletedAt is not null
+                        ? "Hiện vật đã ngừng trưng bày"
+                        : (info.UnavailableReason ?? "Tạm bảo trì / ngừng trưng bày");
+                }
             }
             else
             {
                 item.IsAvailable = false;
-                item.UnavailableReason = artifactLookup.TryGetValue(item.ArtifactId, out var missingInfo)
-                    ? (missingInfo.DeletedAt is not null
-                        ? "Hiện vật đã ngừng trưng bày"
-                        : (missingInfo.UnavailableReason ?? "Tạm bảo trì / ngừng trưng bày"))
-                    : "Hiện vật không còn trưng bày";
+                item.UnavailableReason = "Hiện vật không còn trưng bày";
             }
         }
 

@@ -30,6 +30,8 @@ public class TourItem
     public int ArtifactId { get; set; }
     public int OrderNo { get; set; }
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string? ArtifactName { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public bool IsAvailable { get; set; } = true;
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public string? UnavailableReason { get; set; }
