@@ -53,12 +53,25 @@ public class TourService(
             throw new ExperienceException("Danh sách điểm dừng không được chứa hiện vật trùng lặp.");
         }
 
-        var validCount = await db.Artifacts.CountAsync(
-            a => r.ArtifactIds.Contains(a.Id) && a.MuseumId == museumId && a.IsActive);
+        var artifacts = await db.Artifacts
+            .AsNoTracking()
+            .Where(a => r.ArtifactIds.Contains(a.Id) && a.MuseumId == museumId)
+            .Select(a => new { a.Id, a.Name, a.IsActive })
+            .ToListAsync();
 
-        if (validCount != r.ArtifactIds.Length)
+        if (artifacts.Count != r.ArtifactIds.Length)
         {
-            throw new ExperienceException("Các hiện vật phải đang hoạt động và thuộc cùng bảo tàng.");
+            throw new ExperienceException("Danh sách có hiện vật không thuộc bảo tàng này hoặc đã ngừng tồn tại.");
+        }
+
+        var inactiveNames = artifacts
+            .Where(a => !a.IsActive)
+            .Select(a => a.Name)
+            .ToList();
+
+        if (inactiveNames.Count > 0)
+        {
+            throw new ExperienceException($"Không thể lưu hành trình chứa hiện vật đang tạm bảo trì: {string.Join(", ", inactiveNames)}. Vui lòng gỡ hoặc thay thế bằng hiện vật khác.");
         }
     }
 
