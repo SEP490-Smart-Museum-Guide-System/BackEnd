@@ -623,11 +623,34 @@ public class TourService(
                 throw new ExperienceException("Không tìm thấy phiên bản nguồn để sao chép.", 404);
             }
 
+            var sourceArtifactIds = source.Items
+                .OrderBy(i => i.OrderNo)
+                .Select(i => i.ArtifactId)
+                .ToArray();
+
+            var activeArtifactSet = sourceArtifactIds.Length == 0
+                ? new HashSet<int>()
+                : (await db.Artifacts
+                    .AsNoTracking()
+                    .Where(a => sourceArtifactIds.Contains(a.Id) && a.MuseumId == tour.MuseumId && a.IsActive)
+                    .Select(a => a.Id)
+                    .ToListAsync())
+                    .ToHashSet();
+
+            var activeSourceIds = sourceArtifactIds
+                .Where(aid => activeArtifactSet.Contains(aid))
+                .ToArray();
+
+            if (activeSourceIds.Length == 0)
+            {
+                throw new ExperienceException("Tất cả hiện vật của phiên bản nguồn đang tạm bảo trì hoặc ngừng trưng bày. Hãy dùng nút Chỉnh sửa để chọn hiện vật thay thế.", 409);
+            }
+
             content = new TourRequest(
                 source.Title,
                 source.Description,
                 source.EstimatedMinutes,
-                source.Items.OrderBy(i => i.OrderNo).Select(i => i.ArtifactId).ToArray(), source.TitleEn, source.DescriptionEn);
+                activeSourceIds, source.TitleEn, source.DescriptionEn);
         }
 
         await Validate(tour.MuseumId, content);
