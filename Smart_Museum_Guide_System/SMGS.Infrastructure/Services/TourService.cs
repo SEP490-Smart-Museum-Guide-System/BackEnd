@@ -615,6 +615,16 @@ public class TourService(
 
         await ExperienceAccess.Museum(db, tour.MuseumId, user, admin);
 
+        if (tour.OperationalStatus == TourOperationalStatuses.Archived)
+        {
+            throw new ExperienceException("Tuyến đang ở trạng thái Đã lưu trữ. Hãy khôi phục tuyến trước khi tạo phiên bản mới.", 409);
+        }
+
+        if (await db.Set<TourVersion>().AnyAsync(v => v.TourId == tourId && v.Status == TourVersionStatuses.Draft))
+        {
+            throw new ExperienceException("Tuyến hiện đã có bản nháp đang chỉnh sửa. Hãy cập nhật hoặc hủy bản nháp hiện tại trước khi tạo bản mới.", 409);
+        }
+
         TourRequest content;
         if (request.Content is not null)
         {
@@ -746,6 +756,12 @@ public class TourService(
 
         var tour = await db.Set<Tour>().SingleAsync(t => t.Id == version.TourId);
         await ExperienceAccess.Museum(db, tour.MuseumId, user, admin);
+
+        if (tour.OperationalStatus == TourOperationalStatuses.Archived)
+        {
+            throw new ExperienceException("Tuyến đang ở trạng thái Đã lưu trữ. Hãy khôi phục tuyến trước khi gửi duyệt.", 409);
+        }
+
         await db.Entry(version).Collection(v => v.Items).LoadAsync();
 
         var artifactIds = version.Items.OrderBy(i => i.OrderNo).Select(i => i.ArtifactId).ToArray();
