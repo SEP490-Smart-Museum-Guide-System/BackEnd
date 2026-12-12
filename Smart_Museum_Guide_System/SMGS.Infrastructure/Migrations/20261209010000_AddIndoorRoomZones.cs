@@ -9,7 +9,7 @@ namespace SMGS.Infrastructure.Migrations;
 public class AddIndoorRoomZones : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder) =>
-        migrationBuilder.Sql("""ALTER TABLE indoor_maps ADD COLUMN IF NOT EXISTS "RoomZonesJson" jsonb""");
+        migrationBuilder.Sql("""ALTER TABLE indoor_maps ADD COLUMN IF NOT EXISTS "RoomZonesJson" jsonb;""");
 
     protected override void Down(MigrationBuilder migrationBuilder) =>
         migrationBuilder.DropColumn(name: "RoomZonesJson", table: "indoor_maps");

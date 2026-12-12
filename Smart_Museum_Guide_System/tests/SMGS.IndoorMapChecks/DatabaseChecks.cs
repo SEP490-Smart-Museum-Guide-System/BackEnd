@@ -30,7 +30,11 @@ internal static class DatabaseChecks
         await setup.Database.ExecuteSqlRawAsync(createSql);
         try
         {
-            await setup.Database.MigrateAsync();
+            var migrator = setup.GetService<IMigrator>();
+            await migrator.MigrateAsync("20261208120000_AddContentEvidenceColumns");
+            var deploymentSql = migrator.GenerateScript("20261127140000_AddMuseumCategories",
+                options: MigrationsSqlGenerationOptions.Idempotent | MigrationsSqlGenerationOptions.NoTransactions);
+            await setup.Database.ExecuteSqlRawAsync(deploymentSql);
             var museum = new Museum { Name = "Fixture museum" }; var other = new Museum { Name = "Other museum" };
             setup.Museums.AddRange(museum, other); await setup.SaveChangesAsync();
             await setup.Database.MigrateAsync();
