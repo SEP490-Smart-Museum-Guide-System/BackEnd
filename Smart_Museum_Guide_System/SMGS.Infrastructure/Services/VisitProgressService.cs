@@ -348,7 +348,7 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
         else if (visit.PersonalizedTourId is Guid personalId)
         {
             if (personal is null) throw new ExperienceException("Dịch vụ hành trình cá nhân chưa sẵn sàng.", 503);
-            var plan = await personal.Get(personalId, user, default, historical: visit.Status != VisitStatus.InProgress);
+            var plan = await personal.Get(personalId, user, default, historical: true);
             stops = plan.Stops.Select(s => new ProgressStop(s.ArtifactId, s.OrderNo,
                 visited.SingleOrDefault(v => v.ArtifactId == s.ArtifactId)?.LastVisitedAt)).ToList();
         }
