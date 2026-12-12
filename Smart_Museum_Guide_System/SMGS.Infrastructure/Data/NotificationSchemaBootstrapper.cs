@@ -10,6 +10,7 @@ public static class NotificationSchemaBootstrapper
         ALTER TABLE IF EXISTS "Users" ADD COLUMN IF NOT EXISTS "IsActive" boolean NOT NULL DEFAULT TRUE;
         ALTER TABLE IF EXISTS "recognition_history" ADD COLUMN IF NOT EXISTS "ConfirmedQrScan" boolean NOT NULL DEFAULT FALSE;
         ALTER TABLE IF EXISTS "map_nodes" ADD COLUMN IF NOT EXISTS "ConnectorCode" character varying(64) NULL;
+        ALTER TABLE IF EXISTS "indoor_maps" ADD COLUMN IF NOT EXISTS "RoomZonesJson" jsonb;
         ALTER TABLE IF EXISTS "commerce_products" DROP COLUMN IF EXISTS "ValidityStartsAt";
         ALTER TABLE IF EXISTS "purchase_orders" DROP COLUMN IF EXISTS "ValidityStartsAt";
         ALTER TABLE IF EXISTS "purchase_orders" ADD COLUMN IF NOT EXISTS "DigitalCancelledAt" timestamp with time zone NULL;

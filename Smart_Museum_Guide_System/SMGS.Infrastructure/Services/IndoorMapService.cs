@@ -49,9 +49,12 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
     private static MapDocument Document(IndoorMap m) => new()
     {
         Id = m.Id, MuseumId = m.MuseumId, FloorId = m.FloorId, Name = m.Name, NameEn = m.NameEn, Revision = m.Revision,
-        ImageKey = m.ImageKey, ImageWidth = m.ImageWidth, ImageHeight = m.ImageHeight,
+        RoomZones = ReadZones(m), ImageKey = m.ImageKey, ImageWidth = m.ImageWidth, ImageHeight = m.ImageHeight,
         PublishedAt = m.PublishedAt, Nodes = m.Nodes.ToList(), Markers = m.Markers.ToList(), Edges = m.Edges.ToList()
     };
+
+    private static List<RoomZone> ReadZones(IndoorMap map) =>
+        map.RoomZonesJson == null ? [] : JsonSerializer.Deserialize<List<RoomZone>>(map.RoomZonesJson)!;
 
     public async Task<IReadOnlyList<MuseumOption>> Museums(Guid user, bool admin) => await db.Museums
         .Where(m => admin || Assigned(user).Contains(m.Id)).OrderBy(m => m.Name).Select(m => new MuseumOption(m.Id, m.Name)).ToListAsync();
@@ -286,7 +289,9 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
         if (await db.Artifacts.AnyAsync(a => a.GalleryId == galleryId))
             throw new IndoorMapException("Phòng trưng bày đang chứa hiện vật, không thể xóa.", 409);
 
-        if (await db.MapMarkers.AnyAsync(m => m.GalleryId == galleryId))
+        var zoneFilter = JsonSerializer.Serialize(new[] { new { GalleryId = galleryId } });
+        if (await db.IndoorMaps.AnyAsync(m => m.MuseumId == museumId && EF.Functions.JsonContains(m.RoomZonesJson!, zoneFilter)) ||
+            await db.MapMarkers.AnyAsync(m => m.GalleryId == galleryId))
             throw new IndoorMapException("Phòng trưng bày đang được liên kết trên sơ đồ mặt bằng, không thể xóa.", 409);
 
         if (await db.StaffAssignments.AnyAsync(a => a.GalleryId == galleryId))
@@ -344,7 +349,7 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
         return new
         {
             Artifacts = await db.Artifacts.Where(a => a.MuseumId == map.MuseumId && a.IsActive)
-                .OrderBy(a => a.Name).Select(a => new LinkOption(a.Id, a.Name)).ToListAsync(),
+                .OrderBy(a => a.Name).Select(a => new { a.Id, a.Name, a.GalleryId, GalleryName = a.Gallery == null ? null : a.Gallery.Name, FloorId = a.Gallery == null ? (int?)null : a.Gallery.FloorId }).ToListAsync(),
             Galleries = await (from g in db.Galleries join f in db.Floors on g.FloorId equals f.Id
                 join b in db.Buildings on f.BuildingId equals b.Id
                 where b.MuseumId == map.MuseumId && (map.FloorId == null || g.FloorId == map.FloorId)
@@ -352,16 +357,36 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
         };
     }
 
-    private async Task ValidateLinks(IndoorMap map, MapDraft draft)
+    private async Task ValidateLinks(IndoorMap map, MapDraft draft, bool publishing = false)
     {
         var artifactIds = draft.Markers.Where(m => m.ArtifactId.HasValue).Select(m => m.ArtifactId!.Value).Distinct().ToArray();
-        var galleryIds = draft.Markers.Where(m => m.GalleryId.HasValue).Select(m => m.GalleryId!.Value).Distinct().ToArray();
+        var zones = draft.RoomZones ?? ReadZones(map);
+        RoomBoundaries.Validate(zones);
+        var galleryIds = draft.Markers.Where(m => m.GalleryId.HasValue).Select(m => m.GalleryId!.Value)
+            .Concat(zones.Select(z => z.GalleryId)).Distinct().ToArray();
         if (await db.Artifacts.CountAsync(a => artifactIds.Contains(a.Id) && a.MuseumId == map.MuseumId && a.IsActive) != artifactIds.Length)
             throw new IndoorMapException("Hiện vật không thuộc bảo tàng hoặc đã ngừng hoạt động.");
-        var count = await (from g in db.Galleries join f in db.Floors on g.FloorId equals f.Id
+        var rooms = await (from g in db.Galleries join f in db.Floors on g.FloorId equals f.Id
             join b in db.Buildings on f.BuildingId equals b.Id
-            where galleryIds.Contains(g.Id) && b.MuseumId == map.MuseumId && (map.FloorId == null || g.FloorId == map.FloorId) select g).CountAsync();
-        if (count != galleryIds.Length) throw new IndoorMapException("Phòng không thuộc phạm vi sơ đồ.");
+            where galleryIds.Contains(g.Id) && b.MuseumId == map.MuseumId && (map.FloorId == null || g.FloorId == map.FloorId) select new { g.Id, g.Name }).ToDictionaryAsync(g => g.Id, g => g.Name);
+        if (rooms.Count != galleryIds.Length) throw new IndoorMapException("Phòng không thuộc phạm vi sơ đồ.");
+        if (draft.RoomZones != null)
+            draft.RoomZones = NumberRooms(zones).Select(z => z with { GalleryName = rooms[z.GalleryId] }).ToList();
+        if (!publishing) return;
+        var artifacts = await db.Artifacts.Where(a => artifactIds.Contains(a.Id) && a.Gallery != null)
+            .Select(a => new { a.Id, a.Name, GalleryId = a.Gallery!.Id, Room = a.Gallery.Name, a.Gallery.FloorId })
+            .ToDictionaryAsync(a => a.Id);
+        foreach (var pin in draft.Markers)
+        {
+            if (pin.ArtifactId is not int id || !artifacts.TryGetValue(id, out var artifact)) continue;
+            if (map.FloorId.HasValue && map.FloorId != artifact.FloorId)
+                throw new IndoorMapException($"{artifact.Name} thuộc phòng {artifact.Room} ở tầng khác.");
+            var point = new ZonePoint(pin.X, pin.Y);
+            var expected = zones.Find(z => z.GalleryId == artifact.GalleryId);
+            bool misplaced = expected != null ? !RoomBoundaries.Contains(expected, point)
+                : zones.Any(z => RoomBoundaries.Contains(z, point));
+            if (misplaced) throw new IndoorMapException($"{artifact.Name} đang nằm ngoài phòng {artifact.Room}. Hãy sửa vị trí trước khi xuất bản.");
+        }
     }
 
     public async Task<MapDocument> Save(int id, MapDraft draft, Guid user, bool admin)
@@ -370,6 +395,7 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
         await using var tx = await db.Database.BeginTransactionAsync();
         var map = await Load(id, user, admin, false); CheckRevision(map, draft.Revision);
         await ValidateLinks(map, draft);
+        if (draft.RoomZones != null) map.RoomZonesJson = JsonSerializer.Serialize(draft.RoomZones);
         if (draft.NameEn is not null) map.NameEn = string.IsNullOrWhiteSpace(draft.NameEn) ? null : draft.NameEn.Trim();
         map.Revision++; await db.SaveChangesAsync(); // Claims the revision before replacing dependent rows.
         await db.MapMarkers.Where(m => m.IndoorMapId == id).ExecuteDeleteAsync();
@@ -402,7 +428,7 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
         if (publish)
         {
             if (map.ImageKey is null) throw new IndoorMapException("Hãy tải sơ đồ trước khi xuất bản.");
-            IndoorGraph.Validate(document, true); await ValidateLinks(map, document);
+            IndoorGraph.Validate(document, true); await ValidateLinks(map, document, publishing: true);
             map.PublishedAt = DateTime.UtcNow; document.PublishedAt = map.PublishedAt;
             map.PublishedJson = JsonSerializer.Serialize(document);
         }
@@ -437,12 +463,25 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
         await tx.CommitAsync(); return route;
     }
 
+    private static IEnumerable<RoomZone> NumberRooms(List<RoomZone> zones)
+    {
+        var used = zones.Where(z => z.RoomNumber.HasValue).Select(z => z.RoomNumber!.Value).ToHashSet();
+        int next = 1;
+        foreach (var zone in zones)
+        {
+            while (used.Contains(next)) next++;
+            yield return zone.RoomNumber.HasValue ? zone : zone with { RoomNumber = next++ };
+        }
+    }
+
     public async Task<MapDocument> Published(int id)
     {
         var json = await (from map in db.IndoorMaps join museum in db.Museums on map.MuseumId equals museum.Id
             where map.Id == id && museum.IsActive select map.PublishedJson).SingleOrDefaultAsync();
         if (json is null) throw new IndoorMapException("Sơ đồ chưa được xuất bản.", 404);
         var document = JsonSerializer.Deserialize<MapDocument>(json)!;
+        if (document.RoomZones is { } zones && zones.Any(z => z.RoomNumber == null))
+            document.RoomZones = NumberRooms(zones).ToList();
         var pinIds = document.Markers.Where(m => m.ArtifactId.HasValue).Select(m => m.ArtifactId!.Value).ToArray();
         var archived = await db.Artifacts.IgnoreQueryFilters().Where(a => a.DeletedAt != null && pinIds.Contains(a.Id))
             .Select(a => a.Id).ToListAsync();

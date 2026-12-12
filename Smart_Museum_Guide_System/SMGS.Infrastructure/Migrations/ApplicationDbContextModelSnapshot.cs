@@ -1419,6 +1419,9 @@ namespace SMGS.Infrastructure.Migrations
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("RoomZonesJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("PublishedJson")
                         .HasColumnType("jsonb");
 

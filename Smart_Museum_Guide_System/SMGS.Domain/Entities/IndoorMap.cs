@@ -29,6 +29,7 @@ public class IndoorMap
     public string? ImageKey { get; set; }
     public int ImageWidth { get; set; }
     public int ImageHeight { get; set; }
+    public string? RoomZonesJson { get; set; }
     public string? PublishedJson { get; set; }
     public DateTime? PublishedAt { get; set; }
     public ICollection<MapNode> Nodes { get; set; } = new List<MapNode>();

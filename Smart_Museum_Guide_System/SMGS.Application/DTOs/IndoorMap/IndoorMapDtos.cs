@@ -21,10 +21,14 @@ public record StructureResult(string Layout, IReadOnlyList<Building> Buildings, 
     public IReadOnlyList<GalleryOption> Galleries { get; init; } = [];
 }
 public record MapSummary(int Id, int? FloorId, string Name, int Revision, DateTime? PublishedAt);
+public readonly record struct ZonePoint(double X, double Y);
+public record RoomZone(int GalleryId, List<ZonePoint> Points, int? RoomNumber = null, string? GalleryName = null);
 public class MapDraft
 {
     [StringLength(200)] public string? NameEn { get; set; }
     public int Revision { get; set; }
+    // Omission by older editors preserves the saved boundaries.
+    public List<RoomZone>? RoomZones { get; set; }
     public List<MapNode> Nodes { get; set; } = [];
     public List<MapMarker> Markers { get; set; } = [];
     public List<MapEdge> Edges { get; set; } = [];

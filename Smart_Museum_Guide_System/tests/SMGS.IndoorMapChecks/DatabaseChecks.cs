@@ -13,7 +13,7 @@ using Microsoft.AspNetCore.Identity;
 
 internal static class DatabaseChecks
 {
-    public static async Task RunAsync()
+    public static async Task RunAsync(bool includeHttp = true)
     {
         var api = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../SMGS.API"));
         var config = new ConfigurationBuilder().AddJsonFile(Path.Combine(api, "appsettings.json"))
@@ -67,7 +67,14 @@ internal static class DatabaseChecks
             await Deny(() => CallVoid(s => s.SetLayout(museum.Id, "floors", staff, false)), 409);
             await Deny(() => Call(s => s.Create(museum.Id, new(null, "Duplicate"), staff, false)), 409);
             var map = await Call(s => s.Get(id, staff, false));
-            var artifact = new Artifact { MuseumId = museum.Id, Name = "Fixture artifact", QrCode = "INDOOR-ARTIFACT-FIXTURE" };
+            var roomBuilding = new Building { MuseumId = museum.Id, Name = "Room building" };
+            setup.Buildings.Add(roomBuilding); await setup.SaveChangesAsync();
+            var roomFloor = new Floor { BuildingId = roomBuilding.Id, Name = "Room floor" };
+            setup.Floors.Add(roomFloor); await setup.SaveChangesAsync();
+            var room = new Gallery { FloorId = roomFloor.Id, Name = "Room A" };
+            var otherRoom = new Gallery { FloorId = roomFloor.Id, Name = "Room B" };
+            setup.Galleries.AddRange(room, otherRoom); await setup.SaveChangesAsync();
+            var artifact = new Artifact { MuseumId = museum.Id, GalleryId = room.Id, Name = "Fixture artifact", QrCode = "INDOOR-ARTIFACT-FIXTURE" };
             setup.Artifacts.Add(artifact); await setup.SaveChangesAsync();
             var n1 = new MapNode { Id = Guid.NewGuid(), Label = "Start", Type = "corridor", X = .1, Y = .2 };
             var n2 = new MapNode { Id = Guid.NewGuid(), Label = "End", X = .8, Y = .7 };
@@ -81,7 +88,25 @@ internal static class DatabaseChecks
             await Deny(() => Call(s => s.Publish(id, stale, true, staff, false)), 409);
             await Deny(() => Call(s => s.SetImage(id, map.Revision, "unused.png", 100, 100, false, staff, false)), 409);
             map = await Call(s => s.Publish(id, map.Revision, true, staff, false));
+            map.RoomZones = [
+                new(room.Id, [new(0, 0), new(.5, 0), new(.5, .5), new(0, .5)], 12),
+                new(otherRoom.Id, [new(.5, 0), new(1, 0), new(1, .5), new(.5, .5)])
+            ];
+            map.Markers[0].X = .75;
+            map = await Call(s => s.Save(id, map, staff, false));
+            await Deny(() => Call(s => s.Publish(id, map.Revision, true, staff, false)), 400);
+            Check((await Call(s => s.Published(id))).Markers[0].X == .1, "rejected publication preserves snapshot");
+            map.RoomZones = null; // An older editor changes only the graph.
+            map.Markers[0].X = .1;
+            map = await Call(s => s.Save(id, map, staff, false));
+            Check(map.RoomZones?.Count == 2 && map.RoomZones.Any(z => z.GalleryId == room.Id), "legacy save preserves room outlines");
+            map = await Call(s => s.Publish(id, map.Revision, true, staff, false));
             var snapshot = await Call(s => s.Published(id));
+            Check(snapshot.RoomZones!.Any(z => z.RoomNumber == 12 && z.GalleryName == room.Name) &&
+                snapshot.RoomZones!.Any(z => z.RoomNumber == 1 && z.GalleryName == otherRoom.Name),
+                "published room legend preserves assigned numbers and fills legacy numbers");
+            Check(snapshot.RoomZones?.Count == 2 && snapshot.Markers.Single().X == .1,
+                "published visitor snapshot includes corrected position and both room outlines");
             var qrArtifact = await Call(s => s.QrArtifactId(id, map.Markers[0].Id, staff, false));
             Check(qrArtifact == artifact.Id, "marker reuses existing artifact QR");
             await Deny(() => Call(s => s.QrArtifactId(id, map.Markers[0].Id, outsider, false)), 403);
@@ -113,7 +138,8 @@ internal static class DatabaseChecks
             map = await Call(s => s.Get(id, staff, false));
             await Call(s => s.Publish(id, map.Revision, false, staff, false));
             await Deny(() => Call(s => s.Published(id)), 404);
-            await HttpChecks.Run(builder.ConnectionString, id, museum.Id, staff);
+            if (includeHttp) await HttpChecks.Run(builder.ConnectionString, id, museum.Id, staff);
+            Console.WriteLine("PASS: room boundaries persist across legacy saves, block misplaced artifact publication, and accept the corrected position.");
             Console.WriteLine("PASS: PostgreSQL baseline/repeat migration, preserved fixtures, staff scope, layout/floor checks, graph roundtrip, atomic failures, revision conflicts, immutable publication, QR and foreign links. Historical upgrade not verified.");
         }
         finally { await setup.Database.ExecuteSqlRawAsync(dropSql); }

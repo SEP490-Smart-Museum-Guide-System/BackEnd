@@ -30,6 +30,7 @@ internal static class IndoorMapConfiguration
             e.ToTable("indoor_maps"); e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.Revision).IsConcurrencyToken();
             e.Property(x => x.PublishedJson).HasColumnType("jsonb");
+            e.Property(x => x.RoomZonesJson).HasColumnType("jsonb");
             e.HasIndex(x => x.FloorId).IsUnique().HasFilter("\"FloorId\" IS NOT NULL");
             e.HasIndex(x => x.MuseumId).IsUnique().HasFilter("\"FloorId\" IS NULL");
             e.HasOne<Museum>().WithMany().HasForeignKey(x => x.MuseumId).OnDelete(DeleteBehavior.Restrict);

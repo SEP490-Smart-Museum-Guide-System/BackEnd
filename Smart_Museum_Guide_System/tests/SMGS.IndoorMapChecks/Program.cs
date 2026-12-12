@@ -81,7 +81,7 @@ Check(!VisitorMapCatalog.HasDestination(catalogMap, 11, 3, 2), "ambiguous duplic
 Console.WriteLine("PASS: visitor catalog links, room/floor isolation, missing nodes, inactive/ambiguous destinations and authentication.");
 Console.WriteLine("PASS: graph validation, directed/accessibility routing, aspect ratio, warnings, real image decode and authorization policies.");
 if (args.Contains("--assignments")) await AssignmentChecks.RunAsync();
-if (args.Contains("--database")) await DatabaseChecks.RunAsync();
+if (args.Contains("--database") || args.Contains("--database-only")) await DatabaseChecks.RunAsync(includeHttp: !args.Contains("--database-only"));
 
 static void Check(bool valid, string message) { if (!valid) throw new Exception(message); }
 static void Reject(Action action, string message)
