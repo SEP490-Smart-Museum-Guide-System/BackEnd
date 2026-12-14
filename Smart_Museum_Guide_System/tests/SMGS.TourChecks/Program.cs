@@ -800,10 +800,33 @@ try
         expiredVisitRow.Status == VisitStatus.Abandoned && expiredVisitRow.CompletedAt is not null,
         "TC-028: Forgotten InProgress visit is automatically marked Abandoned with CompletedAt");
 
-    await Run(async db => { await Tours(db).DeleteAsync(createdTour.Id, curator, admin: false, curator: true); return true; });
+    // Vì createdTour đã có lịch sử hoàn thành (Visitor A & B), hệ thống chặn xóa cứng (409) để bảo toàn thống kê báo cáo,
+    // và cho phép Curator Lưu trữ tuyến sau khi lượt bỏ dở đã tự động đóng.
+    await Reject(
+        async () => await Run(async db => { await Tours(db).DeleteAsync(createdTour.Id, curator, admin: false, curator: true); return true; }),
+        409,
+        "TC-028: Tour with completed visit history cannot be hard-deleted; must be archived");
+
+    await Run(db => Tours(db).UpdateOperationalStatusAsync(
+        createdTour.Id,
+        new UpdateTourOperationalStatusRequest(TourOperationalStatuses.Archived, "Đóng tuyến đã có lịch sử"),
+        curator,
+        admin: false,
+        curator: true));
     Check(
-        !await Run(db => db.Tours.AnyAsync(t => t.Id == createdTour.Id)),
-        "TC-028: Curator can remove tour once abandoned stale visits have expired");
+        (await Run(db => db.Tours.AsNoTracking().SingleAsync(t => t.Id == createdTour.Id))).OperationalStatus == TourOperationalStatuses.Archived,
+        "TC-028: Curator can archive tour with history once stale visits have expired");
+
+    // Tuyến chưa có lượt hoàn thành và 0 khách đang đi vẫn xóa cứng được bình thường.
+    var disposableTour = await Run(db => Tours(db).CreateAsync(
+        museum.Id,
+        new TourRequest("Tuyến thử xóa", "Mô tả", 20, [art1.Id]),
+        staff,
+        false));
+    await Run(async db => { await Tours(db).DeleteAsync(disposableTour.Id, curator, admin: false, curator: true); return true; });
+    Check(
+        !await Run(db => db.Tours.AnyAsync(t => t.Id == disposableTour.Id)),
+        "TC-028: Tour with 0 active and 0 completed visits can be hard-deleted");
 
     // -------------------------------------------------------------------------
     // TC-029 .. TC-038: Quản lý trạng thái hành trình, thu hồi phiên bản & xử lý hiện vật bảo trì
@@ -942,14 +965,35 @@ try
     Check(endedV2Visit.Status == VisitStatus.Abandoned && endedV2Visit.EndReason == VisitEndReasons.EndedByMuseum,
         "TC-037: Withdraw with StopActiveVisits marks active visit Abandoned with EndReason=EndedByMuseum");
 
-    // TC-038: Archive tour preserves historical visits & blocks new starts
+    // TC-038: Archive tour preserves historical visits & blocks new starts / public lookup / save route
+    // TC-039: Cannot create another Draft while a Submitted version is pending review, and cannot Archive while Submitted exists
+    var mv3Pending = await Run(db => Tours(db).CreateVersionDraftAsync(maintTour.Id, new CreateTourVersionRequest(mv1.Id, new TourRequest("Tuyến bảo trì v3", "Chờ duyệt", 25, [art1.Id, art2.Id])), staff, false));
+    await Run(db => Tours(db).SubmitVersionAsync(mv3Pending.Id, staff, false));
+    await Reject(
+        () => Run(db => Tours(db).CreateVersionDraftAsync(maintTour.Id, new CreateTourVersionRequest(mv1.Id, null), staff, false)),
+        409,
+        "TC-039: Cannot create parallel Draft while another version is Submitted");
+    await Reject(
+        () => Run(db => Tours(db).UpdateOperationalStatusAsync(maintTour.Id, new UpdateTourOperationalStatusRequest(TourOperationalStatuses.Archived, "Đóng sớm"), curator, false, true)),
+        409,
+        "TC-040: Cannot archive tour while a Submitted version is pending review");
+    await Run(db => Tours(db).RejectVersionAsync(mv3Pending.Id, new RejectTourVersionRequest("Hủy để lưu trữ tuyến"), curator, false));
+
     await Run(db => Tours(db).UpdateOperationalStatusAsync(maintTour.Id, new UpdateTourOperationalStatusRequest(TourOperationalStatuses.Archived, "Đóng tuyến cũ"), curator, false, true));
     await Reject(
         () => Run(db => Progress(db).StartVisitAsync(visitorA, new StartVisitRequestDto { MuseumId = museum.Id, TourId = maintTour.Id })),
         409,
         "TC-038: Archived tour blocks new visitor starts while preserving historical visits");
+    await Reject(
+        () => Run(db => Tours(db).GetPublicTourVersionAsync(maintTour.Id)),
+        409,
+        "TC-040: Archived tour blocks GetPublicTourVersionAsync");
+    await Reject(
+        () => Run(db => Tours(db).SaveRouteAsync(visitorA, new SaveRouteRequest(mv1.Id, [], 30))),
+        409,
+        "TC-040: Archived tour blocks SaveRouteAsync");
 
-    Console.WriteLine("WF-02 database & E2E checks passed (all TC-014..TC-038 verified against PostgreSQL).");
+    Console.WriteLine("WF-02 database & E2E checks passed (all TC-014..TC-040 verified against PostgreSQL).");
 }
 finally
 {

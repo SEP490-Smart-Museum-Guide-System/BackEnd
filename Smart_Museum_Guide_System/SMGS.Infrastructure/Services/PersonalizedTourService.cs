@@ -179,6 +179,14 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
         if (!await db.Museums.AnyAsync(m => m.Id == plan.MuseumId && m.IsActive, ct))
             throw new ExperienceException("Bảo tàng không còn khả dụng.", 409);
         foreach (var stop in plan.Stops) {
+            var artifact = await db.Artifacts
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .SingleOrDefaultAsync(a => a.Id == stop.ArtifactId && a.MuseumId == plan.MuseumId, ct);
+            if (artifact is null || artifact.DeletedAt is not null || !artifact.IsActive) {
+                var reason = string.IsNullOrWhiteSpace(artifact?.UnavailableReason) ? "tạm bảo trì / ngừng trưng bày" : artifact.UnavailableReason;
+                throw new ExperienceException($"Hiện vật \"{artifact?.Name ?? stop.Name}\" trong lộ trình đang tạm ngừng trưng bày ({reason}). Hãy tạo hành trình mới.", 409);
+            }
             var available = await db.ArtifactContentVersions.AnyAsync(v => v.Content.ArtifactId == stop.ArtifactId &&
                 v.Content.Artifact.MuseumId == plan.MuseumId && v.Content.Artifact.IsActive && v.Content.LanguageCode == "vi" &&
                 v.IsCurrent && v.Status == ContentStatuses.Published && (!sameVersion || v.Id == stop.ContentVersionId), ct);

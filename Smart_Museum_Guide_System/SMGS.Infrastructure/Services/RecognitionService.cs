@@ -72,11 +72,21 @@ public class RecognitionService(ApplicationDbContext db, IVisitProgressService p
                 throw new ExperienceException("Yêu cầu đã được dùng cho lần nhận diện khác.", 409);
             return new(old.Id, old.ArtifactId!.Value, old.VisitId, old.RecognizedAt);
         }
-        var available = db.Artifacts.Where(a => a.IsActive && a.Museum!.IsActive);
+        var artifactQuery = db.Artifacts.IgnoreQueryFilters().Include(a => a.Museum);
         var artifact = await (artifactId.HasValue
-            ? available.SingleOrDefaultAsync(a => a.Id == artifactId)
-            : available.SingleOrDefaultAsync(a => a.QrCode == qrCode))
-            ?? throw new ExperienceException("Không tìm thấy hiện vật khả dụng cho lần nhận diện này.", 404);
+            ? artifactQuery.SingleOrDefaultAsync(a => a.Id == artifactId)
+            : artifactQuery.SingleOrDefaultAsync(a => a.QrCode == qrCode));
+
+        if (artifact is null || artifact.Museum is not { IsActive: true })
+        {
+            throw new ExperienceException("Không tìm thấy hiện vật khả dụng cho lần nhận diện này.", 404);
+        }
+
+        if (artifact.DeletedAt is not null || !artifact.IsActive)
+        {
+            var reason = string.IsNullOrWhiteSpace(artifact.UnavailableReason) ? "tạm bảo trì" : artifact.UnavailableReason;
+            throw new ExperienceException($"Hiện vật \"{artifact.Name}\" đang tạm ngừng trưng bày ({reason}), không thể quét ghi nhận.", 409);
+        }
         var now = clock.GetUtcNow().UtcDateTime;
         var effectiveVisitId = visitId ?? await db.Visits
             .Where(v => v.VisitorId == user && v.MuseumId == artifact.MuseumId && v.Status == VisitStatus.InProgress)

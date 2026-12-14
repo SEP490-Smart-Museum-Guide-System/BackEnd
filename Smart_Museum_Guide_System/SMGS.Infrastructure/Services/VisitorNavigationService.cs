@@ -25,7 +25,8 @@ public class VisitorNavigationService(ApplicationDbContext db, IVisitProgressSer
         var target = artifactId ?? (await progress.GetProgressAsync(user, visitId)).NextArtifactId
             ?? throw new ExperienceException("Hãy chọn hiện vật đích; tour không còn điểm tiếp theo.", 409);
         if (!await db.Artifacts.AnyAsync(a => a.Id == target && a.MuseumId == visit.MuseumId && a.IsActive) ||
-            !await db.Artifacts.AnyAsync(a => a.Id == location.ArtifactId && a.IsActive)) throw new ExperienceException("Hiện vật không khả dụng.", 404);
+            !await db.Artifacts.IgnoreQueryFilters().AnyAsync(a => a.Id == location.ArtifactId && a.MuseumId == visit.MuseumId))
+            throw new ExperienceException("Hiện vật đích không khả dụng.", 404);
         var json = await db.IndoorMaps.Where(m => m.Id == mapId && m.MuseumId == visit.MuseumId && db.Museums.Any(a => a.Id == m.MuseumId && a.IsActive))
             .Select(m => m.PublishedJson).SingleOrDefaultAsync();
         if (json is null) throw new ExperienceException("Chưa có sơ đồ được xuất bản.", 404);
