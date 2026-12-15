@@ -563,14 +563,12 @@ public class TourService(
         var tours = await db.Set<Tour>()
             .AsNoTracking()
             .Where(x => x.MuseumId == museumId &&
-                        x.OperationalStatus != TourOperationalStatuses.Archived &&
+                        x.OperationalStatus == TourOperationalStatuses.Active &&
                         (x.Versions.Where(v => v.Status == TourVersionStatuses.Approved && v.PublicAt <= now)
                             .OrderByDescending(v => v.VersionNo)
                             .Select(v => (bool?)v.Items.Any())
                             .FirstOrDefault() ?? (x.Status == "published" && x.Items.Any())))
             .OrderBy(x => x.Id)
-            .Skip(skip)
-            .Take(take)
             .Include(x => x.Items.OrderBy(i => i.OrderNo))
             .Include(x => x.Versions.OrderByDescending(v => v.VersionNo))
                 .ThenInclude(v => v.Items.OrderBy(i => i.OrderNo))
@@ -590,6 +588,7 @@ public class TourService(
                 .ToListAsync())
                 .ToHashSet();
 
+        var availableTours = new List<Tour>(tours.Count);
         foreach (var tour in tours)
         {
             var pub = tour.Versions
@@ -601,16 +600,20 @@ public class TourService(
             {
                 pub.UnavailableStopCount = pub.Items.Count(i => !visitorActiveSet.Contains(i.ArtifactId));
                 tour.UnavailableStopCount = pub.UnavailableStopCount;
+                if (tour.UnavailableStopCount > 0) continue;
                 ProjectPublicVersionOntoTour(tour, pub);
+                availableTours.Add(tour);
             }
             else
             {
                 tour.UnavailableStopCount = tour.Items.Count(i => !visitorActiveSet.Contains(i.ArtifactId));
+                if (tour.UnavailableStopCount > 0) continue;
                 tour.Versions = [];
+                availableTours.Add(tour);
             }
         }
 
-        return tours;
+        return availableTours.Skip(skip).Take(take).ToList();
     }
 
     // =========================================================================
