@@ -91,8 +91,8 @@ public class GuideConversationsController(IGuideHistoryService history) : Contro
         return StatusCode(result.StatusCode, result);
     }
 
-    /// <summary>Nhật ký hỏi đáp AI để System Staff / Admin / Museum Staff giám sát chất lượng câu trả lời (QB).</summary>
-    [Authorize(Roles = $"{RoleNames.Admin},{RoleNames.Staff},{RoleNames.MuseumStaff}")]
+    /// <summary>Nhật ký hỏi đáp AI để System Staff / Admin / Museum Staff / Curator giám sát chất lượng câu trả lời (QB).</summary>
+    [Authorize(Roles = $"{RoleNames.Admin},{RoleNames.Staff},{RoleNames.MuseumStaff},{RoleNames.Curator}")]
     [HttpGet("logs")]
     public async Task<IActionResult> GetLogs(
         [FromQuery] int? museumId = null,

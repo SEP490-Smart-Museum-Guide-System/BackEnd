@@ -97,6 +97,11 @@ public class ArtifactContentService(
         if (audioUrl is not null && !await repository.IsValidAudioAsync(artifactId, audioUrl))
             return ResponseDto<ArtifactContentResponseDto>.Fail("Vui lòng chọn tệp âm thanh đã tải lên cho hiện vật này.");
         var evidenceFileUrl = string.IsNullOrWhiteSpace(dto.EvidenceFileUrl) ? null : dto.EvidenceFileUrl.Trim();
+        var evidenceLocation = string.IsNullOrWhiteSpace(dto.EvidenceLocation) ? null : dto.EvidenceLocation.Trim();
+        var evidenceExcerpt = string.IsNullOrWhiteSpace(dto.EvidenceExcerpt) ? null : dto.EvidenceExcerpt.Trim();
+        if (dto.IsAiGenerated && !HasSourceEvidence(evidenceFileUrl, evidenceLocation, evidenceExcerpt))
+            return ResponseDto<ArtifactContentResponseDto>.Fail(
+                "Nội dung do AI tạo bắt buộc phải đính kèm tệp tài liệu nguồn, vị trí tài liệu hoặc đoạn trích gốc để Giám tuyển đối chiếu.");
         if (evidenceFileUrl is not null && !await repository.IsValidEvidenceAsync(artifactId, evidenceFileUrl))
             return ResponseDto<ArtifactContentResponseDto>.Fail("Vui lòng chọn tệp tài liệu chứng minh đã tải lên cho hiện vật này.");
         var version = new ArtifactContentVersion
@@ -107,8 +112,8 @@ public class ArtifactContentService(
             AudioUrl = audioUrl,
             EvidenceFileUrl = evidenceFileUrl,
             EvidenceFileName = string.IsNullOrWhiteSpace(dto.EvidenceFileName) ? null : dto.EvidenceFileName.Trim(),
-            EvidenceLocation = string.IsNullOrWhiteSpace(dto.EvidenceLocation) ? null : dto.EvidenceLocation.Trim(),
-            EvidenceExcerpt = string.IsNullOrWhiteSpace(dto.EvidenceExcerpt) ? null : dto.EvidenceExcerpt.Trim(),
+            EvidenceLocation = evidenceLocation,
+            EvidenceExcerpt = evidenceExcerpt,
             IsAiGenerated = dto.IsAiGenerated,
             CreatedBy = userId,
             SubmissionId = dto.SubmissionId
@@ -144,6 +149,9 @@ public class ArtifactContentService(
         if (version.Status != ContentStatuses.PendingReview) return Conflict();
         if (!version.Content.Artifact.IsActive) return ResponseDto<ArtifactContentResponseDto>.Fail("Hiện vật đã bị vô hiệu hóa.", 409);
         if (!approve && string.IsNullOrWhiteSpace(dto.Note)) return ResponseDto<ArtifactContentResponseDto>.Fail("Vui lòng nhập lý do từ chối.");
+        if (approve && version.IsAiGenerated && !HasSourceEvidence(version.EvidenceFileUrl, version.EvidenceLocation, version.EvidenceExcerpt))
+            return ResponseDto<ArtifactContentResponseDto>.Fail(
+                "Không thể phê duyệt nội dung do AI tạo khi chưa có tài liệu chứng minh nguồn gốc (tệp nguồn, vị trí hoặc đoạn trích gốc). Vui lòng từ chối để nhân viên bổ sung.");
         if (!await repository.ReviewAsync(version, userId, approve, dto.Note?.Trim())) return Conflict();
         if (notifications is not null && !repository.DefersNotifications && version.CreatedBy != Guid.Empty && version.CreatedBy != userId)
         {
@@ -191,6 +199,11 @@ public class ArtifactContentService(
             return ResponseDto<ArtifactContentResponseDto>.Fail("Lần gửi này đã lưu nội dung khác. Vui lòng kiểm tra lịch sử hoặc tạo lần gửi mới.", 409);
         return ResponseDto<ArtifactContentResponseDto>.Success(Map(existing), "Bản thảo đã được lưu trước đó.");
     }
+    private static bool HasSourceEvidence(string? fileUrl, string? location, string? excerpt) =>
+        !string.IsNullOrWhiteSpace(fileUrl)
+        || !string.IsNullOrWhiteSpace(location)
+        || !string.IsNullOrWhiteSpace(excerpt);
+
     private static void StripInternalEvidence(ArtifactContentResponseDto dto)
     {
         dto.EvidenceFileUrl = null;

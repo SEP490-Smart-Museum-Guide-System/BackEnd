@@ -74,7 +74,9 @@ Check((await service.GetByIdAsync(99)).StatusCode == 404, "Missing version shoul
 Check((await service.ReviewAsync(99, new(), user, true)).StatusCode == 404, "Missing review should be 404.");
 Check((await service.GetAllAsync(null, null, "invalid", 1, 10)).StatusCode == 400, "Unknown status should be rejected.");
 Check((await service.SubmitAsync(1, new(), user)).StatusCode == 400, "Blank submission must fail.");
-var dto = new SubmitArtifactContentRequestDto { LanguageCode = "VI", Title = " Title ", Description = " Content " };
+var dtoNoEvidence = new SubmitArtifactContentRequestDto { LanguageCode = "VI", Title = " Title ", Description = " Content " };
+Check((await service.SubmitAsync(1, dtoNoEvidence, user)).StatusCode == 400, "AI submission without source evidence must be rejected.");
+var dto = new SubmitArtifactContentRequestDto { LanguageCode = "VI", Title = " Title ", Description = " Content ", EvidenceExcerpt = " Đoạn trích nguồn gốc kiểm chứng. " };
 Check((await service.SubmitAsync(99, dto, user)).StatusCode == 404, "Missing artifact should be 404.");
 artifacts.Item.IsActive = false;
 Check((await service.SubmitAsync(1, dto, user)).StatusCode == 409, "Inactive artifact cannot receive submissions.");
@@ -99,6 +101,14 @@ var rejected = await service.ReviewAsync(2, new() { Note = " Incorrect date " },
 Check(rejected.Data is { Status: ContentStatuses.Rejected, IsCurrent: false, ReviewNote: "Incorrect date", PublishedAt: null }, "Rejection must never publish.");
 Check(notifSpy.UserNotifs.Any(x => x.RecipientId == user && x.Type == NotificationTypes.ContentRejected), "Rejection must notify content creator.");
 
+// Legacy pending AI version without source evidence: approval must be blocked, rejection still allowed
+var legacyAiVersion = new ArtifactContentVersion { Title = "Legacy AI", Description = "Legacy content", IsAiGenerated = true, CreatedBy = user };
+await repository.CreateAsync(1, "vi", legacyAiVersion);
+var legacyId = legacyAiVersion.Id;
+Check((await service.ReviewAsync(legacyId, new() { Note = "Try approve without evidence" }, reviewer, true)).StatusCode == 400, "Approving AI content without source evidence must fail.");
+var legacyRejected = await service.ReviewAsync(legacyId, new() { Note = "Thiếu nguồn đối chiếu" }, reviewer, false);
+Check(legacyRejected.StatusCode == 200 && legacyRejected.Data is { Status: ContentStatuses.Rejected }, "Curator can still reject AI content missing source evidence.");
+
 // Manual narration submission & approval check
 var manualDto = new SubmitArtifactContentRequestDto
 {
@@ -119,7 +129,7 @@ Check(manualSubmitted.StatusCode == 201 && manualSubmitted.Data is
     IsAiGenerated: false,
     Status: ContentStatuses.PendingReview
 }, "Manual narration must store NarrationText, AudioUrl and IsAiGenerated=false.");
-var manualApproved = await service.ReviewAsync(3, new() { Note = "Approved manual narration" }, user, true);
+var manualApproved = await service.ReviewAsync(manualSubmitted.Data!.Id, new() { Note = "Approved manual narration" }, user, true);
 Check(manualApproved.Data is { Status: ContentStatuses.Published, IsCurrent: true, NarrationText: "Welcome to the Bronze Drum exhibit." }
     && manualApproved.Data.AudioUrl == manualDto.AudioUrl.Trim(), "Manual narration approval preserves the text and audio URL.");
 artifacts.Item.AccessLevel = "premium";
@@ -148,7 +158,7 @@ try { ArtifactAssetStore.ValidateMedia(mp3Frame[..100], "truncated.mp3"); throw 
 
 var replayRepo = new ContentRepository();
 var replayService = new ArtifactContentService(replayRepo, artifacts);
-var replayDto = new SubmitArtifactContentRequestDto { Title = "Một lần gửi", Description = "Nội dung đã kiểm chứng", SubmissionId = Guid.NewGuid() };
+var replayDto = new SubmitArtifactContentRequestDto { Title = "Một lần gửi", Description = "Nội dung đã kiểm chứng", EvidenceLocation = "Trang 12, hồ sơ kiểm chứng", SubmissionId = Guid.NewGuid() };
 var firstSubmission = await replayService.SubmitAsync(1, replayDto, user);
 var repeatedSubmission = await replayService.SubmitAsync(1, replayDto, user);
 Check(firstSubmission.StatusCode == 201 && repeatedSubmission.StatusCode == 200 && repeatedSubmission.Data?.Id == firstSubmission.Data?.Id, "Same submission must replay saved version.");

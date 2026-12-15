@@ -2,8 +2,10 @@ using System.ComponentModel.DataAnnotations;
 using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
 using SMGS.API.Controllers;
+using SMGS.Application.DTOs.Common;
 using SMGS.Application.DTOs.Complaint.Request;
 using SMGS.Application.DTOs.Feedback.Request;
+using SMGS.Application.DTOs.Monitoring;
 using SMGS.Application.DTOs.Notification;
 using SMGS.Application.Interfaces;
 using SMGS.Application.Services;
@@ -151,6 +153,20 @@ Check((await complaintService.GetAllAsync(null, null, 1, 10, DateTime.UtcNow.Add
 Check((await complaintService.GetAllAsync(null, null, 1, 10, DateTime.UtcNow.AddDays(1), DateTime.UtcNow)).StatusCode == 400,
     "Khoảng thời gian lọc ngược trên GetAllAsync phải bị từ chối với HTTP 400.");
 
+// Technical/AI inaccuracy report from Chatbot auto-creates incident & notifies artifact curators
+var monitoringSpy = new FakeAiMonitoringService();
+var aiComplaintService = new ComplaintService(complaints, notifSpy, monitoringSpy);
+var aiReport = await aiComplaintService.CreateAsync(visitor, new()
+{
+    Subject = "Báo sai thông tin AI: Trống đồng",
+    Body = "[Loại: Lỗi kỹ thuật / AI]\n[Hiện vật: #17] Trống đồng\nCâu trả lời AI bị sai niên đại."
+});
+Check(aiReport.StatusCode == 201
+    && monitoringSpy.Events.Count == 1
+    && monitoringSpy.Events[0] is { Service: AiServiceNames.Chatbot, Action: "VisitorReport", ArtifactId: 17, AutoCreateIncident: true, IncidentSeverity: IncidentSeverities.High }
+    && notifSpy.ArtifactCuratorCalls.Any(c => c.ArtifactId == 17 && c.ActionUrl == "/guide-logs"),
+    "Báo sai thông tin AI phải tự tạo incident High và thông báo cho Curator phụ trách hiện vật.");
+
 Console.WriteLine("PASS: phân quyền, validation, visit, feedback (điều kiện hoàn thành, thời hạn sửa, phản hồi, kiểm duyệt) và complaint state machine.");
 if (args.Contains("--database")) await DatabaseChecks.RunAsync();
 
@@ -243,17 +259,36 @@ sealed class FakeMuseums : IMuseumRepository
 sealed class FakeNotificationPublisher : INotificationPublisher
 {
     public List<(Guid RecipientId, string Type, string? ReferenceType, string? ReferenceId)> Events { get; } = new();
+    public List<(int ArtifactId, string Type, string? ActionUrl)> ArtifactCuratorCalls { get; } = new();
     public int SystemStaffCalls { get; private set; }
     public Task NotifyUserAsync(Guid recipientId, string type, string title, string body, string? referenceType = null, string? referenceId = null, string? actionUrl = null, int? museumId = null)
     {
         Events.Add((recipientId, type, referenceType, referenceId));
         return Task.CompletedTask;
     }
-    public Task NotifyArtifactCuratorsAsync(int artifactId, Guid excludeUserId, string type, string title, string body, string? referenceType = null, string? referenceId = null, string? actionUrl = null) => Task.CompletedTask;
+    public Task NotifyArtifactCuratorsAsync(int artifactId, Guid excludeUserId, string type, string title, string body, string? referenceType = null, string? referenceId = null, string? actionUrl = null)
+    {
+        ArtifactCuratorCalls.Add((artifactId, type, actionUrl));
+        return Task.CompletedTask;
+    }
     public Task NotifyMuseumCuratorsAsync(int museumId, Guid excludeUserId, string type, string title, string body, string? referenceType = null, string? referenceId = null, string? actionUrl = null) => Task.CompletedTask;
     public Task NotifySystemStaffAsync(Guid excludeUserId, string type, string title, string body, string? referenceType = null, string? referenceId = null, string? actionUrl = null)
     {
         SystemStaffCalls++;
         return Task.CompletedTask;
     }
+}
+
+sealed class FakeAiMonitoringService : IAiMonitoringService
+{
+    public List<RecordAiEventRequest> Events { get; } = new();
+    public Task<AiExecutionEventDto?> RecordEventAsync(RecordAiEventRequest request, CancellationToken ct = default)
+    {
+        Events.Add(request);
+        return Task.FromResult<AiExecutionEventDto?>(null);
+    }
+    public Task<ResponseDto<PaginatedResponseDto<AiExecutionEventDto>>> GetEventsAsync(string? service, string? status, int? museumId, int page, int pageSize, Guid callerId, bool isPrivileged, DateTime? from = null, DateTime? to = null, CancellationToken ct = default) => throw new NotSupportedException();
+    public Task<ResponseDto<PaginatedResponseDto<OperationalIncidentDto>>> GetIncidentsAsync(string? status, string? category, int? museumId, int page, int pageSize, Guid callerId, bool isPrivileged, DateTime? from = null, DateTime? to = null, CancellationToken ct = default) => throw new NotSupportedException();
+    public Task<ResponseDto<OperationalIncidentDto>> CreateIncidentAsync(CreateIncidentRequest request, Guid callerId, bool isPrivileged, CancellationToken ct = default) => throw new NotSupportedException();
+    public Task<ResponseDto<OperationalIncidentDto>> UpdateIncidentStatusAsync(int id, UpdateIncidentStatusRequest request, Guid staffId, CancellationToken ct = default) => throw new NotSupportedException();
 }

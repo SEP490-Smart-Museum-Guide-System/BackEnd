@@ -248,41 +248,67 @@ public class ComplaintRepository(ApplicationDbContext db) : IComplaintRepository
     public async Task<IReadOnlyDictionary<int, (int MuseumId, string MuseumName)>> GetComplaintMuseumsAsync(
         IEnumerable<Complaint> complaints)
     {
-        var candidates = complaints
+        var list = complaints.ToList();
+        if (list.Count == 0)
+            return new Dictionary<int, (int MuseumId, string MuseumName)>();
+
+        var matched = new Dictionary<int, int>();
+
+        var orderCandidates = list
             .Select(c => (Complaint: c, OrderRef: ComplaintTags.ExtractOrderRef(c.Body)))
             .Where(x => !string.IsNullOrWhiteSpace(x.OrderRef))
             .ToList();
 
-        if (candidates.Count == 0)
-            return new Dictionary<int, (int MuseumId, string MuseumName)>();
-
-        var visitorIds = candidates.Select(x => x.Complaint.VisitorId).Distinct().ToList();
-        var buyerOrders = await db.PurchaseOrders
-            .AsNoTracking()
-            .Where(o => visitorIds.Contains(o.BuyerId))
-            .Select(o => new { o.Id, o.BuyerId, o.MuseumId })
-            .ToListAsync();
-
-        var matched = new List<(int ComplaintId, int MuseumId)>();
-        foreach (var (complaint, _) in candidates)
+        if (orderCandidates.Count > 0)
         {
-            var order = buyerOrders.FirstOrDefault(o =>
-                o.BuyerId == complaint.VisitorId && ComplaintTags.MatchesOrder(complaint.Body, o.Id));
-            if (order is not null)
-                matched.Add((complaint.Id, order.MuseumId));
+            var visitorIds = orderCandidates.Select(x => x.Complaint.VisitorId).Distinct().ToList();
+            var buyerOrders = await db.PurchaseOrders
+                .AsNoTracking()
+                .Where(o => visitorIds.Contains(o.BuyerId))
+                .Select(o => new { o.Id, o.BuyerId, o.MuseumId })
+                .ToListAsync();
+
+            foreach (var (complaint, _) in orderCandidates)
+            {
+                var order = buyerOrders.FirstOrDefault(o =>
+                    o.BuyerId == complaint.VisitorId && ComplaintTags.MatchesOrder(complaint.Body, o.Id));
+                if (order is not null)
+                    matched[complaint.Id] = order.MuseumId;
+            }
+        }
+
+        var artifactCandidates = list
+            .Where(c => !matched.ContainsKey(c.Id))
+            .Select(c => (Complaint: c, ArtifactId: ComplaintTags.ExtractArtifactId(c.Body)))
+            .Where(x => x.ArtifactId.HasValue)
+            .ToList();
+
+        if (artifactCandidates.Count > 0)
+        {
+            var artifactIds = artifactCandidates.Select(x => x.ArtifactId!.Value).Distinct().ToList();
+            var artifactMuseums = await db.Artifacts
+                .AsNoTracking()
+                .Where(a => artifactIds.Contains(a.Id))
+                .ToDictionaryAsync(a => a.Id, a => a.MuseumId);
+
+            foreach (var (complaint, artifactId) in artifactCandidates)
+            {
+                if (artifactMuseums.TryGetValue(artifactId!.Value, out var museumId))
+                    matched[complaint.Id] = museumId;
+            }
         }
 
         if (matched.Count == 0)
             return new Dictionary<int, (int MuseumId, string MuseumName)>();
 
-        var museumIds = matched.Select(x => x.MuseumId).Distinct().ToList();
+        var museumIds = matched.Values.Distinct().ToList();
         var museumNames = await db.Museums
             .AsNoTracking()
             .Where(m => museumIds.Contains(m.Id))
             .ToDictionaryAsync(m => m.Id, m => m.Name);
 
         return matched.ToDictionary(
-            x => x.ComplaintId,
-            x => (x.MuseumId, museumNames.GetValueOrDefault(x.MuseumId, $"Bảo tàng #{x.MuseumId}")));
+            x => x.Key,
+            x => (x.Value, museumNames.GetValueOrDefault(x.Value, $"Bảo tàng #{x.Value}")));
     }
 }

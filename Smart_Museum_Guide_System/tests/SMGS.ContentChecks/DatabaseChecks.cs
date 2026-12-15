@@ -402,7 +402,7 @@ internal static class DatabaseChecks
                 var retryService = new ArtifactContentService(new ArtifactContentRepository(retryDb), new ArtifactRepository(retryDb));
                 var response = await retryService.SubmitAsync(seededArtifact.Id, new()
                 {
-                    LanguageCode = "de", Title = "Retry", Description = "Same submitted payload", SubmissionId = submissionId
+                    LanguageCode = "de", Title = "Retry", Description = "Same submitted payload", EvidenceLocation = "Hồ sơ kiểm thử retry", SubmissionId = submissionId
                 }, staffId);
                 Check(response.StatusCode is 200 or 201, "A concurrent retry must replay or create successfully.");
                 return response.Data?.Id;
@@ -494,7 +494,7 @@ internal static class DatabaseChecks
             {
                 var replacement = await retentionService.SubmitAsync(seededArtifact.Id, new SubmitArtifactContentRequestDto
                 {
-                    LanguageCode = "fr", Title = $"French version {i}", Description = "French narration"
+                    LanguageCode = "fr", Title = $"French version {i}", Description = "French narration", EvidenceLocation = "Hồ sơ hiện vật tiếng Pháp"
                 }, staffId);
                 Check(replacement.StatusCode == 201, $"French replacement must submit: {replacement.Message}");
                 var approval = await retentionService.ReviewAsync(replacement.Data!.Id, new(), curatorUser.Id, true);

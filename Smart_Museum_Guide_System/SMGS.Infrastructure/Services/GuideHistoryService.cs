@@ -331,27 +331,53 @@ public class GuideHistoryService(
                 if (!await accountAdmin.CanManageArtifactAsync(callerId, false, artifactId.Value))
                     return ResponseDto<PaginatedResponseDto<GuideAdminLogDto>>.Fail("Bạn không có quyền xem nhật ký hỏi đáp của hiện vật này.", 403);
             }
-            else if (museumId.HasValue && accountAdmin is not null)
-            {
-                if (!await accountAdmin.CanManageMuseumAsync(callerId, false, museumId.Value))
-                    return ResponseDto<PaginatedResponseDto<GuideAdminLogDto>>.Fail("Bạn không có quyền xem nhật ký hỏi đáp của bảo tàng này.", 403);
-            }
             else
             {
-                var managedMuseumIds = await db.StaffAssignments.AsNoTracking()
-                    .Where(s => s.UserId == callerId && s.GalleryId == null && s.ArtifactId == null)
+                var assignmentsQuery = db.StaffAssignments.AsNoTracking()
+                    .Where(s => s.UserId == callerId);
+                if (museumId.HasValue)
+                    assignmentsQuery = assignmentsQuery.Where(s => s.MuseumId == museumId.Value);
+
+                var assignments = await assignmentsQuery
+                    .Select(s => new { s.MuseumId, s.GalleryId, s.ArtifactId })
+                    .ToListAsync(cancellationToken);
+
+                if (assignments.Count == 0)
+                {
+                    return ResponseDto<PaginatedResponseDto<GuideAdminLogDto>>.Fail(
+                        museumId.HasValue
+                            ? "Bạn không có quyền xem nhật ký hỏi đáp của bảo tàng này."
+                            : "Bạn chưa được phân công bảo tàng hoặc hiện vật.",
+                        403);
+                }
+
+                var managedMuseumIds = assignments
+                    .Where(s => s.GalleryId == null && s.ArtifactId == null)
                     .Select(s => s.MuseumId)
                     .Distinct()
-                    .ToListAsync(cancellationToken);
+                    .ToList();
 
-                var managedArtifactIds = await db.StaffAssignments.AsNoTracking()
-                    .Where(s => s.UserId == callerId && s.ArtifactId != null)
+                var managedGalleryIds = assignments
+                    .Where(s => s.GalleryId != null && s.ArtifactId == null)
+                    .Select(s => s.GalleryId!.Value)
+                    .Distinct()
+                    .ToList();
+
+                var managedArtifactIds = assignments
+                    .Where(s => s.ArtifactId != null)
                     .Select(s => s.ArtifactId!.Value)
                     .Distinct()
-                    .ToListAsync(cancellationToken);
+                    .ToList();
 
-                if (managedMuseumIds.Count == 0 && managedArtifactIds.Count == 0)
-                    return ResponseDto<PaginatedResponseDto<GuideAdminLogDto>>.Fail("Bạn chưa được phân công bảo tàng hoặc hiện vật.", 403);
+                if (managedGalleryIds.Count > 0)
+                {
+                    var galleryArtifactIds = await db.Artifacts.AsNoTracking()
+                        .Where(a => a.GalleryId != null && managedGalleryIds.Contains(a.GalleryId.Value))
+                        .Select(a => a.Id)
+                        .ToListAsync(cancellationToken);
+                    managedArtifactIds.AddRange(galleryArtifactIds);
+                    managedArtifactIds = managedArtifactIds.Distinct().ToList();
+                }
 
                 query = query.Where(m => managedMuseumIds.Contains(m.MuseumId) || managedArtifactIds.Contains(m.ArtifactId));
             }

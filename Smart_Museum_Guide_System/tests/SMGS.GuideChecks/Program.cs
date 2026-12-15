@@ -10,6 +10,14 @@ using SMGS.Application.Interfaces;
 using SMGS.Application.Services;
 using SMGS.Infrastructure.Services;
 
+if (args.Contains("--http"))
+{
+    await HistoryAndDashboardChecks.RunAsync();
+    await HttpChecks.RunAsync();
+    Console.WriteLine("PASS: guide history, dashboard and HTTP role checks (including Curator access to /api/guide/logs).");
+    return;
+}
+
 var checks = 0;
 void Check(bool condition, string message) { checks++; if (!condition) throw new Exception(message); }
 var content = new ContentFixture();
@@ -110,7 +118,7 @@ Console.WriteLine($"PASS: {checks} guide service/provider checks, persistent cha
 
 class ModelFixture : IArtifactGuideModel {
     public int Calls; public GuideContext? Context; public string? Question; public IReadOnlyList<GuideTurn>? History;
-    public GuideModelAnswer Value = new("Bình dùng để đựng nước.", true); public Exception? Failure;
+    public GuideModelAnswer Value = new("Bình dùng để đựng nước.", true, "Bình gốm được dùng để đựng nước."); public Exception? Failure;
     public Task<GuideModelAnswer> AnswerAsync(GuideContext context, string question, IReadOnlyList<GuideTurn> history, CancellationToken cancellationToken = default) {
         Calls++; Context = context; Question = question; History = history;
         return Failure is null ? Task.FromResult(Value) : Task.FromException<GuideModelAnswer>(Failure);

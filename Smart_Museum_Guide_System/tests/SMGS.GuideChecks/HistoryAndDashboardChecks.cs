@@ -225,7 +225,7 @@ internal static class HistoryAndDashboardChecks
         public Task<GuideModelAnswer> AnswerAsync(GuideContext context, string question, IReadOnlyList<GuideTurn> history, CancellationToken cancellationToken = default)
         {
             LastHistory = history;
-            return Task.FromResult(new GuideModelAnswer("Câu trả lời cho: " + question, NextSupported));
+            return Task.FromResult(new GuideModelAnswer("Câu trả lời cho: " + question, NextSupported, NextSupported ? context.Description : ""));
         }
     }
 

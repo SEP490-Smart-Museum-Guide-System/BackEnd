@@ -1,6 +1,7 @@
 using SMGS.Application.DTOs.Common;
 using SMGS.Application.DTOs.Complaint.Request;
 using SMGS.Application.DTOs.Complaint.Response;
+using SMGS.Application.DTOs.Monitoring;
 using SMGS.Application.Interfaces;
 using SMGS.Domain.Entities;
 using SMGS.Domain.Interfaces;
@@ -9,7 +10,8 @@ namespace SMGS.Application.Services;
 
 public class ComplaintService(
     IComplaintRepository complaintRepo,
-    INotificationPublisher? notifications = null) : IComplaintService
+    INotificationPublisher? notifications = null,
+    IAiMonitoringService? monitoring = null) : IComplaintService
 {
     // ─────────────────────────── Visitor ───────────────────────────
 
@@ -78,6 +80,54 @@ public class ComplaintService(
                 NotificationReferenceTypes.Complaint,
                 created.Id.ToString(),
                 actionUrl);
+        }
+
+        if (category == "technical")
+        {
+            var reportedArtifactId = ComplaintTags.ExtractArtifactId(body);
+            if (monitoring is not null)
+            {
+                try
+                {
+                    await monitoring.RecordEventAsync(new RecordAiEventRequest(
+                        AiServiceNames.Chatbot,
+                        "VisitorReport",
+                        AiEventStatuses.Fallback,
+                        mapped.MuseumId,
+                        reportedArtifactId,
+                        visitorId,
+                        0,
+                        $"Khách báo sai thông tin AI: {created.Subject}",
+                        body,
+                        AutoCreateIncident: true,
+                        IncidentTitle: $"Khách báo sai thông tin AI: {created.Subject}",
+                        IncidentSeverity: IncidentSeverities.High));
+                }
+                catch
+                {
+                    // Không để lỗi ghi nhận incident làm hỏng luồng gửi phản ánh của khách.
+                }
+            }
+
+            if (notifications is not null && reportedArtifactId.HasValue)
+            {
+                try
+                {
+                    await notifications.NotifyArtifactCuratorsAsync(
+                        reportedArtifactId.Value,
+                        visitorId,
+                        NotificationTypes.ComplaintCreated,
+                        $"Khách báo sai thông tin AI: {created.Subject}",
+                        $"Khách tham quan vừa báo cáo phản hồi của Trợ lý AI có thể chưa chính xác tại hiện vật #{reportedArtifactId.Value}. Vui lòng rà soát Nhật ký hỏi đáp AI.",
+                        NotificationReferenceTypes.Complaint,
+                        created.Id.ToString(),
+                        "/guide-logs");
+                }
+                catch
+                {
+                    // Không để lỗi thông báo Curator làm hỏng phản hồi cho khách.
+                }
+            }
         }
 
         return ResponseDto<ComplaintResponseDto>.Success(mapped, "Đã gửi yêu cầu hỗ trợ.", 201);

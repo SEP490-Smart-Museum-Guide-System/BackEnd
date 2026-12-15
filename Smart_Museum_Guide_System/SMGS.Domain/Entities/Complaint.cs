@@ -58,6 +58,10 @@ public static partial class ComplaintTags
         @"\[Mã đơn(?: hàng)?:\s*#?([0-9a-fA-F]{8}(?:-[0-9a-fA-F-]+)?)\]",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
+    private static readonly System.Text.RegularExpressions.Regex ArtifactTagRegex = new(
+        @"\[Hiện vật:\s*#?(\d+)\]",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
     private static readonly System.Text.RegularExpressions.Regex UuidRegex = new(
         @"\b([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
@@ -86,6 +90,15 @@ public static partial class ComplaintTags
         if (tagged.Success) return tagged.Groups[1].Value.Trim().ToLowerInvariant();
         var uuid = UuidRegex.Match(text);
         return uuid.Success ? uuid.Groups[1].Value.Trim().ToLowerInvariant() : null;
+    }
+
+    public static int? ExtractArtifactId(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var match = ArtifactTagRegex.Match(text);
+        return match.Success && int.TryParse(match.Groups[1].Value, out var artifactId) && artifactId > 0
+            ? artifactId
+            : null;
     }
 
     public static bool MatchesOrder(string? text, Guid orderId)

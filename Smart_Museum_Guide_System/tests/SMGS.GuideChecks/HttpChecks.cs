@@ -27,6 +27,7 @@ internal static class HttpChecks {
         builder.Services.AddSingleton<IGuideHistoryService, GuideHistoryFixture>();
         builder.Services.AddSingleton<IDashboardService, DashboardFixture>();
         builder.Services.AddSingleton<IStaffAiService, StudioFixture>();
+        builder.Services.AddSingleton<IStaffAiDraftJobService, StudioDraftJobFixture>();
         var speech = new SpeechFixture();
         builder.Services.AddSingleton<IArtifactSpeech>(speech);
         builder.Services.AddSingleton<IStaffAiSource, SpeechSourceFixture>();
@@ -90,6 +91,12 @@ internal static class HttpChecks {
             if ((await http.GetAsync("/api/dashboard/staff")).StatusCode != HttpStatusCode.OK) throw new Exception("System Staff denied staff dashboard.");
             if ((await http.GetAsync("/api/dashboard/admin")).StatusCode != HttpStatusCode.Forbidden) throw new Exception("System Staff accessed admin dashboard.");
 
+            http.DefaultRequestHeaders.Remove("X-Test-Role"); http.DefaultRequestHeaders.Add("X-Test-Role", RoleNames.Curator);
+            if ((await http.GetAsync("/api/guide/logs")).StatusCode != HttpStatusCode.OK) throw new Exception("Curator denied guide logs.");
+
+            http.DefaultRequestHeaders.Remove("X-Test-Role"); http.DefaultRequestHeaders.Add("X-Test-Role", RoleNames.MuseumStaff);
+            if ((await http.GetAsync("/api/guide/logs")).StatusCode != HttpStatusCode.OK) throw new Exception("Museum Staff denied guide logs.");
+
             http.DefaultRequestHeaders.Remove("X-Test-Role"); http.DefaultRequestHeaders.Add("X-Test-Role", RoleNames.Admin);
             if ((await http.GetAsync("/api/dashboard/admin")).StatusCode != HttpStatusCode.OK) throw new Exception("Admin denied admin dashboard.");
             if ((await http.GetAsync("/api/dashboard/staff")).StatusCode != HttpStatusCode.OK) throw new Exception("Admin denied staff dashboard.");
@@ -135,6 +142,13 @@ class DashboardFixture : IDashboardService {
 class StudioFixture : IStaffAiService {
     public Task<ResponseDto<StaffAiResult>> GenerateAsync(int artifactId, Guid user, bool admin, StaffAiRequest request, CancellationToken token = default)
         => Task.FromResult(ResponseDto<StaffAiResult>.Fail("Fixture không ghi dữ liệu.", 200));
+}
+class StudioDraftJobFixture : IStaffAiDraftJobService {
+    public Task<ResponseDto<StaffAiDraftJobDto>> StartAsync(int artifactId, Guid user, bool admin, StartStaffAiDraftJobRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<ResponseDto<StaffAiDraftJobDto?>> GetLatestAsync(int artifactId, Guid user, bool admin, string? mode = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<ResponseDto<StaffAiDraftJobDto>> GetByIdAsync(int artifactId, Guid jobId, Guid user, bool admin, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<ResponseDto<StaffAiDraftJobDto>> CancelAsync(int artifactId, Guid jobId, Guid user, bool admin, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<ResponseDto<bool>> DismissAsync(int artifactId, Guid jobId, Guid user, bool admin, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 }
 class SpeechSourceFixture : IStaffAiSource {
     public Task<StaffAiSource> GetAsync(int artifactId, Guid user, bool admin, CancellationToken cancellationToken = default) {
