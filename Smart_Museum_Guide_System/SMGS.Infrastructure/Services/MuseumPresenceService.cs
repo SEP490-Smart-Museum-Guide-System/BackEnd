@@ -8,7 +8,7 @@ using SMGS.Infrastructure.Data;
 
 namespace SMGS.Infrastructure.Services;
 
-public sealed class MuseumPresenceService(ApplicationDbContext db, TimeProvider clock)
+public sealed partial class MuseumPresenceService(ApplicationDbContext db, TimeProvider clock)
 {
     public static readonly TimeSpan LocationLifetime = TimeSpan.FromMinutes(5);
     private DateTime Now => clock.GetUtcNow().UtcDateTime;

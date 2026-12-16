@@ -40,7 +40,7 @@ await setup.Database.ExecuteSqlRawAsync(create);
 WebApplication? host = null;
 try
 {
-    await setup.GetService<IMigrator>().MigrateAsync("20261124000000_AddUserPreferredLanguage");
+    await setup.GetService<IMigrator>().MigrateAsync("20261209103000_AddTourStateAndMaintenanceHandling");
     var preservedUser = new ApplicationUser { Id = Guid.NewGuid(), UserName = "presence-upgrade-sentinel" };
     var preservedMuseum = new Museum { Name = "Existing museum before presence upgrade" };
     setup.AddRange(preservedUser, preservedMuseum); await setup.SaveChangesAsync();
@@ -110,6 +110,14 @@ try
     var latest = await Run(s => s.ScanAny(visitor, new(roomQr, Guid.NewGuid(), visit.Id)));
     Check(latest.MuseumId == museum.Id && latest.IsFresh, "general scanner resolves museum from published QR");
     Check((await Run(s => s.Current(museum.Id, other, null))).Status == "unknown", "presence history is private to authenticated visitor");
+    Check((await Run(s => s.Density(museum.Id))).Single().Count == 1, "repeat room scans count once");
+    await Run(s => s.SetLimits(museum.Id, null, new(1, 3)));
+    Check((await Run(s => s.Density(museum.Id))).Single().Level == "medium", "museum threshold");
+    await Run(s => s.SetLimits(museum.Id, gallery.Id, new(2, 4)));
+    Check((await Run(s => s.Density(museum.Id))).Single().Level == "low", "room override");
+    await Denied(() => Run(s => s.SetLimits(museum.Id, gallery.Id, new(3, 3))), 400);
+    await Run(s => s.SetLimits(museum.Id, gallery.Id, null));
+    Check((await Run(s => s.Density(museum.Id))).Single().Level == "medium", "inherit default");
     var floor2 = new Floor { BuildingId = building.Id, Name = "Tầng 2", LevelNo = 2 }; setup.Floors.Add(floor2); await setup.SaveChangesAsync();
     var map2 = new IndoorMap { MuseumId = museum.Id, FloorId = floor2.Id, Name = "Tầng 2" }; setup.IndoorMaps.Add(map2); await setup.SaveChangesAsync();
     var upperNode = Guid.NewGuid(); var upperMarker = Guid.NewGuid();
@@ -153,6 +161,30 @@ try
     Check(!(await Run(s => s.Current(museum.Id, visitor, visit.Id))).IsFresh, "republished map invalidates old checkpoint anchor");
     await Denied(async () => await Run(s => s.Scan(museum.Id, visitor, new(roomQr, Guid.NewGuid(), visit.Id))), 409);
 
+    document.RoomZones = [new(gallery.Id, [new(0,0), new(1,0), new(1,1)])];
+    map.PublishedJson = JsonSerializer.Serialize(document);
+    await setup.SaveChangesAsync();
+    await Run(s => s.ConfirmRoom(museum.Id, map.Id, gallery.Id, visitor));
+    await Run(s => s.ConfirmRoom(museum.Id, map.Id, gallery.Id, other));
+    await Run(s => s.SetLimits(museum.Id, null, new(1, 2)));
+    Check((await Run(s => s.Density(museum.Id))).Single().Level == "high", "manual and QR share one count per user");
+    await Denied(() => Run(s => s.ConfirmRoom(museum.Id, map.Id, -1, other)), 400);
+    await Run(s => s.ConfirmRoom(museum.Id, map.Id, gallery.Id, staff));
+    await Run(s => s.ConfirmRoom(museum.Id, map.Id, gallery.Id, stranger));
+    await Run(s => s.SetLimits(museum.Id, null, new(2, 4)));
+    var elapsed = 0;
+    foreach (var (seconds, expected, level) in new[] {
+        (299, 4, "high"), (300, 3, "medium"), (419, 3, "medium"),
+        (420, 2, "medium"), (539, 2, "medium"), (540, 1, "low"), (599, 1, "low")
+    })
+    {
+        clock.Advance(TimeSpan.FromSeconds(seconds - elapsed));
+        elapsed = seconds;
+        var estimate = (await Run(s => s.Density(museum.Id))).Single();
+        Check(estimate.Count == expected && estimate.Level == level, $"weighted count and level at {seconds}s");
+    }
+    clock.Advance(TimeSpan.FromSeconds(1));
+    Check((await Run(s => s.Density(museum.Id))).Single().Level == "none", "density expires after ten minutes");
     var builder = WebApplication.CreateBuilder(); builder.Logging.ClearProviders();
     builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
     builder.Services.AddControllers().AddApplicationPart(typeof(MuseumPresenceController).Assembly);
@@ -165,10 +197,66 @@ try
     using var client = new HttpClient { BaseAddress = new Uri(host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()) };
     void Login(Guid id, string role) { var jwt = new JwtSecurityToken(claims: [new(ClaimTypes.NameIdentifier, id.ToString()), new(ClaimTypes.Role, role)], expires: DateTime.UtcNow.AddHours(1), signingCredentials: new(key, SecurityAlgorithms.HmacSha256)); client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new JwtSecurityTokenHandler().WriteToken(jwt)); }
     Check((await client.GetAsync($"/api/museums/{museum.Id}/presence")).StatusCode == HttpStatusCode.Unauthorized, "HTTP requires login");
+    var densityPath = $"/api/museums/{museum.Id}/density";
+    Login(staff, RoleNames.Admin);
+    Check((await client.PutAsJsonAsync(densityPath + "/limits", new { medium = 6, high = 11 })).IsSuccessStatusCode, "admin sets defaults");
+    Check((await client.PutAsJsonAsync(densityPath + "/limits/" + gallery.Id, new { medium = 2, high = 4 })).IsSuccessStatusCode, "admin sets override");
+    Check((await client.DeleteAsync(densityPath + "/limits/" + gallery.Id)).IsSuccessStatusCode, "admin restores defaults");
     Login(visitor, RoleNames.Visitor);
+    Check((await client.PutAsJsonAsync(densityPath + "/limits", new { medium = 2, high = 4 })).StatusCode == HttpStatusCode.Forbidden, "visitor cannot edit limits");
+    Check((await client.PostAsync($"{densityPath}/confirm/{map.Id}/{gallery.Id}", null)).IsSuccessStatusCode, "visitor confirms room");
+    var density = await client.GetFromJsonAsync<JsonElement>(densityPath);
+    Check(density.GetProperty("data").GetProperty("rooms")[0].GetProperty("count").GetInt32() == 1, "visitor receives aggregate");
     Check((await client.GetAsync($"/api/museums/{museum.Id}/presence/checkpoints/{map.Id}/{entry}/qr")).StatusCode == HttpStatusCode.Forbidden, "HTTP Visitor cannot mint staff QR");
     Check((await client.GetAsync($"/api/museums/{museum.Id}/presence")).IsSuccessStatusCode, "HTTP visitor can retrieve own presence");
     Check((await client.PostAsJsonAsync($"/api/museums/{museum.Id}/presence/gps-assessment", gps with { Latitude = 100 })).StatusCode == HttpStatusCode.BadRequest, "HTTP rejects invalid coordinates");
+    clock.Advance(TimeSpan.FromMinutes(7));
+    Check((await Run(s => s.Density(museum.Id))).Single().Count == 1, "half a visitor rounds up");
+    var secondRoom = new Gallery { FloorId = floor.Id, Name = "Second room" };
+    setup.Galleries.Add(secondRoom);
+    await setup.SaveChangesAsync();
+    document.RoomZones!.Add(new(secondRoom.Id, [new(0,0),new(0,1),new(1,1)]));
+    map.PublishedJson = JsonSerializer.Serialize(document);
+    await setup.SaveChangesAsync();
+    await Run(s => s.ConfirmRoom(museum.Id, map.Id, secondRoom.Id, visitor));
+    var moved = await Run(s => s.Density(museum.Id));
+    Check(moved.Single(r => r.GalleryId == gallery.Id).Count == 0 &&
+          moved.Single(r => r.GalleryId == secondRoom.Id).Count == 1, "new room replaces old signal at full weight");
+    await Run(s => s.SetLimits(museum.Id, secondRoom.Id, new DensityLimits(1,2)));
+    var claims = await Task.WhenAll(new[] { other, staff }.Select(user =>
+        Run(s => s.StartIntent(museum.Id, secondRoom.Id, user, true))));
+    Check(claims.Count(t => t.HasValue) == 1, "concurrent detours respect projected limit");
+    var winner = claims[0].HasValue ? other : staff;
+    var projected = (await Run(s => s.Density(museum.Id, visitor))).Single(r => r.GalleryId == secondRoom.Id);
+    Check(projected.Level == "medium" && projected.ProjectedLevel == "high" && projected.Incoming == 1,
+        "incoming changes routing only");
+    Check((await Run(s => s.Density(museum.Id, winner))).All(r => r.Incoming == 0), "exclude own intent");
+    var replacement = await Run(s => s.StartIntent(museum.Id, gallery.Id, winner, false));
+    Check(await Run(s => s.EndIntent(museum.Id, winner, claims.Single(t => t.HasValue)!.Value)) == 0,
+        "late cancellation cannot remove newer route");
+    Check(await Run(s => s.EndIntent(museum.Id, visitor, replacement!.Value)) == 0, "owner-only cancellation");
+    clock.Advance(TimeSpan.FromMinutes(5));
+    Check((await Run(s => s.Density(museum.Id, visitor))).All(r => r.Incoming == 0), "route expires");
+    setup.Add(new VisitItem { VisitId = visit.Id, ArtifactId = artifact.Id, LastVisitedAt = clock.GetUtcNow().UtcDateTime });
+    await setup.SaveChangesAsync();
+    var forecast = await client.GetFromJsonAsync<JsonElement>($"{densityPath}?routing=true&visitId={visit.Id}");
+    var history = forecast.GetProperty("data").GetProperty("rooms").EnumerateArray().Where(r => r.GetProperty("visited").GetBoolean());
+    Check(history.Single().GetProperty("galleryId").GetInt32() == gallery.Id, "routing uses only this visit's completed rooms");
+    await Denied(() => Run(s => s.Density(museum.Id, visitor, foreignVisit.Id)), 404);
+    var started = await client.PostAsync($"{densityPath}/intent/{gallery.Id}", null);
+    var token = (await started.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("token").GetGuid();
+    Check((await Run(s => s.Density(museum.Id, other))).Single(r => r.GalleryId == gallery.Id).Incoming == 1, "HTTP route counted");
+    clock.Advance(TimeSpan.FromSeconds(1));
+    await Run(s => s.ConfirmRoom(museum.Id, map.Id, gallery.Id, visitor));
+    Check((await Run(s => s.Density(museum.Id, other))).Single(r => r.GalleryId == gallery.Id).Incoming == 0, "arrival clears forecast");
+    Check((await client.DeleteAsync($"{densityPath}/intent/{token}")).IsSuccessStatusCode, "HTTP cancellation");
+    var full = new RoomEstimate(1, 14, "high", new(5,10), false, 1, "high", false);
+    var less = full with { GalleryId = 2, Count = 26, Incoming = 0, Limits = new(10,20) };
+    Check(MuseumPresenceService.LessCrowded(full, less), "20 percentage points across different thresholds");
+    Check(!MuseumPresenceService.LessCrowded(full, less with { Incoming = 1 }), "arrival erases overload advantage");
+    Check(!MuseumPresenceService.LessCrowded(full, less with { ProjectedLevel = "none" }), "unknown cannot be a fallback");
+    Check(forecast.GetProperty("data").GetProperty("rooms")[0].TryGetProperty("count", out _) &&
+        forecast.GetProperty("data").GetProperty("rooms")[0].TryGetProperty("high", out _), "forecast exposes estimate and threshold");
     Login(stranger, RoleNames.MuseumStaff);
     Check((await client.GetAsync($"/api/museums/{museum.Id}/presence/checkpoints/{map.Id}/{entry}/qr")).StatusCode == HttpStatusCode.Forbidden, "HTTP staff assignment enforced");
     Login(staff, RoleNames.MuseumStaff);
