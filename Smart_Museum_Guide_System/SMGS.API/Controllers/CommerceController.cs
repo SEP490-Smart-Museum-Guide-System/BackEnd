@@ -159,8 +159,8 @@ public class CommerceController(ICommerceService service) : ControllerBase
 
     [Authorize(Roles = Managers), HttpGet("museums/{museumId:int}/visits/report")]
     public async Task<IActionResult> VisitReport(int museumId, DateTime from, DateTime to,
-        [FromQuery] int? tourId = null, [FromQuery] string? status = null) =>
-        Result(await service.VisitReport(museumId, from, to, UserId, Admin, tourId, status));
+        [FromQuery] int? tourId = null, [FromQuery] string? status = null, [FromQuery] string? visitMode = null) =>
+        Result(await service.VisitReport(museumId, from, to, UserId, Admin, tourId, status, visitMode));
 
     [Authorize(Roles = Managers), HttpGet("museums/{museumId:int}/reports/requests")]
     public async Task<IActionResult> ReportRequests(int museumId) =>

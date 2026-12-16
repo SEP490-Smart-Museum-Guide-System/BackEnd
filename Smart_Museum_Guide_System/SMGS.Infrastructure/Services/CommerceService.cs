@@ -600,7 +600,7 @@ public partial class CommerceService(ApplicationDbContext db,
             }).ToList();
     }
 
-    public async Task<VisitReportResponse> VisitReport(int museumId, DateTime fromUtc, DateTime toUtc, Guid staff, bool admin, int? tourId = null, string? visitStatus = null)
+    public async Task<VisitReportResponse> VisitReport(int museumId, DateTime fromUtc, DateTime toUtc, Guid staff, bool admin, int? tourId = null, string? visitStatus = null, string? visitMode = null)
     {
         await StaffAccess(museumId, staff, admin);
         fromUtc = NormalizeUtc((DateTime?)fromUtc)!.Value;
@@ -620,14 +620,32 @@ public partial class CommerceService(ApplicationDbContext db,
         if (!string.IsNullOrWhiteSpace(visitStatus))
         {
             normalizedStatus = visitStatus.Trim();
-            if (normalizedStatus != VisitStatus.InProgress && normalizedStatus != VisitStatus.Completed)
+            if (normalizedStatus != VisitStatus.InProgress
+                && normalizedStatus != VisitStatus.Completed
+                && normalizedStatus != VisitStatus.Abandoned)
                 throw new CommerceException("Trạng thái lượt tham quan không hợp lệ.");
+        }
+
+        string? normalizedMode = null;
+        if (!string.IsNullOrWhiteSpace(visitMode))
+        {
+            normalizedMode = visitMode.Trim().ToLowerInvariant();
+            if (normalizedMode is not ("guided" or "standard" or "personalized" or "free"))
+                throw new CommerceException("Loại hành trình không hợp lệ.");
         }
 
         // Cohort by visit start time: all metrics share the same set of visits.
         var visits = db.Visits.AsNoTracking().Where(v => v.MuseumId == museumId && v.StartedAt >= fromUtc && v.StartedAt < toUtc);
         if (tourId.HasValue)
             visits = visits.Where(v => v.TourId == tourId.Value);
+        if (normalizedMode == "guided")
+            visits = visits.Where(v => v.TourId != null || v.TourVersionId != null || v.PersonalizedTourId != null);
+        else if (normalizedMode == "standard")
+            visits = visits.Where(v => v.PersonalizedTourId == null && (v.TourId != null || v.TourVersionId != null));
+        else if (normalizedMode == "personalized")
+            visits = visits.Where(v => v.PersonalizedTourId != null);
+        else if (normalizedMode == "free")
+            visits = visits.Where(v => v.PersonalizedTourId == null && v.TourId == null && v.TourVersionId == null);
         if (normalizedStatus != null)
             visits = visits.Where(v => v.Status == normalizedStatus);
         var totals = await visits.GroupBy(_ => 1).Select(g => new {
@@ -635,7 +653,9 @@ public partial class CommerceService(ApplicationDbContext db,
             Guided = g.Count(v => v.TourId != null || v.TourVersionId != null || v.PersonalizedTourId != null),
             StandardGuided = g.Count(v => v.PersonalizedTourId == null && (v.TourId != null || v.TourVersionId != null)),
             PersonalizedGuided = g.Count(v => v.PersonalizedTourId != null),
-            Completed = g.Count(v => v.Status == VisitStatus.Completed)
+            Completed = g.Count(v => v.Status == VisitStatus.Completed),
+            InProgress = g.Count(v => v.Status == VisitStatus.InProgress),
+            Abandoned = g.Count(v => v.Status == VisitStatus.Abandoned)
         }).SingleOrDefaultAsync();
         var views = await (from item in db.Set<VisitItem>().AsNoTracking()
                            join visit in visits on item.VisitId equals visit.Id
@@ -673,6 +693,8 @@ public partial class CommerceService(ApplicationDbContext db,
         {
             StandardTourVisits = totals?.StandardGuided ?? 0,
             PersonalizedTourVisits = totals?.PersonalizedGuided ?? 0,
+            InProgressVisits = totals?.InProgress ?? 0,
+            AbandonedVisits = totals?.Abandoned ?? 0,
             DailyStats = dailyStats
         };
     }

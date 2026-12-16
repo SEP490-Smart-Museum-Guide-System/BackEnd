@@ -97,6 +97,7 @@ public class ExportReportRequest
     public DateTime To { get; set; }
     public int? TourId { get; set; }
     public string? VisitStatus { get; set; }
+    public string? VisitMode { get; set; }
 }
 
 public record ReportRequestDto(
@@ -123,6 +124,8 @@ public record VisitReportResponse(int TotalVisits, int UniqueVisitors, int Guide
 {
     public int StandardTourVisits { get; init; }
     public int PersonalizedTourVisits { get; init; }
+    public int InProgressVisits { get; init; }
+    public int AbandonedVisits { get; init; }
     public IReadOnlyList<DailyVisitMetric> DailyStats { get; init; } = [];
 }
 public record AccessResponse(bool Allowed, string AccessLevel);

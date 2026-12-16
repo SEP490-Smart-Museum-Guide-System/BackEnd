@@ -105,7 +105,7 @@ public partial class CommerceService
             Format = request.Format,
             FromUtc = from ?? now,
             ToUtc = to ?? now,
-            FiltersJson = JsonSerializer.Serialize(new { request.TourId, request.VisitStatus }),
+            FiltersJson = JsonSerializer.Serialize(new { request.TourId, request.VisitStatus, request.VisitMode }),
             Status = ReportRequestStatuses.Requested,
             RequestedBy = staff,
             CreatedAt = now
@@ -131,22 +131,34 @@ public partial class CommerceService
                         break;
                 }
 
-                sb.AppendLine("Loai,TienTe,DonThanhToan,TongThu,DaHoan,DoanhThuRong,LanThanhToanLoi");
+                sb.AppendLine("Loai,TienTe,TongTienDaThu,DaHoanTra,DoanhThuThucThu");
                 foreach (var r in summary)
                 {
                     sb.AppendLine(string.Join(",",
                         "TOM_TAT",
                         CsvEscape(r.Currency),
-                        r.PaidOrders.ToString(CultureInfo.InvariantCulture),
                         r.GrossRevenue.ToString("0.##", CultureInfo.InvariantCulture),
                         r.RefundedAmount.ToString("0.##", CultureInfo.InvariantCulture),
-                        r.NetRevenue.ToString("0.##", CultureInfo.InvariantCulture),
-                        r.FailedAttempts.ToString(CultureInfo.InvariantCulture)));
+                        r.NetRevenue.ToString("0.##", CultureInfo.InvariantCulture)));
                 }
                 sb.AppendLine();
-                sb.AppendLine("MaDon,NguoiMua,SanPham,TienTe,GiaTriDon,DaHoan,ThucThu,TrangThai,ThoiGianThanhToanUTC");
+                sb.AppendLine("MaDon,NguoiMua,DichVu,TienTe,SoTienThu,TienHoanTra,ThucThu,TrangThai,ThoiGianThanhToanGMT7");
                 foreach (var o in allOrders)
                 {
+                    var statusLabel = o.Status == "cancelled"
+                        ? (o.RefundedAmount > 0 ? "Đã hoàn / hủy" : "Đã hủy")
+                        : o.Status == "paid"
+                            ? (o.RefundedAmount > 0 ? "Đã thanh toán (hoàn một phần)" : "Đã thanh toán")
+                            : o.Status;
+                    string? paidAtVn = null;
+                    if (o.PaidAt.HasValue)
+                    {
+                        var utc = o.PaidAt.Value.Kind == DateTimeKind.Utc
+                            ? o.PaidAt.Value
+                            : DateTime.SpecifyKind(o.PaidAt.Value, DateTimeKind.Utc);
+                        paidAtVn = TimeZoneInfo.ConvertTimeFromUtc(utc, VisitTimeZone)
+                            .ToString("dd/MM/yyyy HH:mm:ss", CultureInfo.InvariantCulture);
+                    }
                     sb.AppendLine(string.Join(",",
                         CsvEscape(o.OrderId.ToString()),
                         CsvEscape(o.BuyerName),
@@ -155,22 +167,25 @@ public partial class CommerceService
                         o.Amount.ToString("0.##", CultureInfo.InvariantCulture),
                         o.RefundedAmount.ToString("0.##", CultureInfo.InvariantCulture),
                         o.NetAmount.ToString("0.##", CultureInfo.InvariantCulture),
-                        CsvEscape(o.Status),
-                        CsvEscape(o.PaidAt?.ToString("O"))));
+                        CsvEscape(statusLabel),
+                        CsvEscape(paidAtVn)));
                 }
             }
             else
             {
-                var visitReport = await VisitReport(museumId, from.Value, to.Value, staff, admin, request.TourId, request.VisitStatus);
-                sb.AppendLine("TongLuotThamQuan,KhachDuyNhat,LuotTheoTour,LuotHoanThanh,LuotGhiNhanHienVat");
+                var visitReport = await VisitReport(museumId, from.Value, to.Value, staff, admin, request.TourId, request.VisitStatus, request.VisitMode);
+                sb.AppendLine("TongLuotHanhTrinh,KhachThamQuan,TuyenCoSan,LoTrinhAICaNhanHoa,DaHoanThanh,DangThamQuan,DaBoDoHetHan,QuetHienVatTrongHanhTrinh");
                 sb.AppendLine(string.Join(",",
                     visitReport.TotalVisits.ToString(CultureInfo.InvariantCulture),
                     visitReport.UniqueVisitors.ToString(CultureInfo.InvariantCulture),
-                    visitReport.GuidedVisits.ToString(CultureInfo.InvariantCulture),
+                    visitReport.StandardTourVisits.ToString(CultureInfo.InvariantCulture),
+                    visitReport.PersonalizedTourVisits.ToString(CultureInfo.InvariantCulture),
                     visitReport.CompletedVisits.ToString(CultureInfo.InvariantCulture),
+                    visitReport.InProgressVisits.ToString(CultureInfo.InvariantCulture),
+                    visitReport.AbandonedVisits.ToString(CultureInfo.InvariantCulture),
                     visitReport.ArtifactViews.ToString(CultureInfo.InvariantCulture)));
                 sb.AppendLine();
-                sb.AppendLine("MaHienVat,TenHienVat,SoLuotGhiNhan");
+                sb.AppendLine("MaHienVat,TenHienVat,SoLuotQuet");
                 foreach (var a in visitReport.PopularArtifacts)
                 {
                     sb.AppendLine(string.Join(",",

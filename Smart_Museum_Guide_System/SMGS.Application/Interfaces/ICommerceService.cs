@@ -37,7 +37,7 @@ public interface ICommerceService
     Task<PurchaseInvoice> Invoice(Guid orderId, Guid buyer);
     Task<IReadOnlyList<RevenueResponse>> Revenue(int museumId, DateTime from, DateTime to, Guid staff, bool admin);
     Task<PaginatedResponseDto<RevenueSourceOrderDto>> RevenueOrders(int museumId, DateTime from, DateTime to, string? currency, int page, int pageSize, Guid staff, bool admin);
-    Task<VisitReportResponse> VisitReport(int museumId, DateTime from, DateTime to, Guid staff, bool admin, int? tourId = null, string? visitStatus = null);
+    Task<VisitReportResponse> VisitReport(int museumId, DateTime from, DateTime to, Guid staff, bool admin, int? tourId = null, string? visitStatus = null, string? visitMode = null);
     Task<ExportReportResult> ExportReport(int museumId, ExportReportRequest request, Guid staff, bool admin);
     Task<IReadOnlyList<ReportRequestDto>> GetReportRequests(int museumId, Guid staff, bool admin);
     Task<AccessResponse> Access(int resourceId, Guid? user);
