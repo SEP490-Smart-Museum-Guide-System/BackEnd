@@ -16,7 +16,7 @@ public partial class CommerceService
         return await db.CommerceProducts.AsNoTracking()
             .Where(p => p.MuseumId == museumId && p.Kind == AdmissionKind && (staff.HasValue || p.IsActive))
             .OrderBy(p => p.Id)
-            .Select(p => new AdmissionOffer(p.Id, p.MuseumId, !staff.HasValue && System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? p.NameEn ?? p.Name : p.Name, p.Price, p.Currency, p.IsActive))
+            .Select(p => new AdmissionOffer(p.Id, p.MuseumId, !staff.HasValue && System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? p.NameEn ?? p.Name : p.Name, p.Price, p.Currency, p.IsActive, p.Seats))
             .ToListAsync();
     }
 
@@ -30,10 +30,11 @@ public partial class CommerceService
             : new CommerceProduct { MuseumId = museumId, Kind = AdmissionKind, ValidityHours = 24 };
         product.Name = request.Name.Trim();
         product.Price = request.Price;
+        product.Seats = request.Seats;
         product.IsActive = request.IsActive;
         if (!id.HasValue) db.CommerceProducts.Add(product);
         await db.SaveChangesAsync();
-        return new(product.Id, museumId, product.Name, product.Price, product.Currency, product.IsActive);
+        return new(product.Id, museumId, product.Name, product.Price, product.Currency, product.IsActive, product.Seats);
     }
 
     public Task<OrderResponse> CreateAdmissionOrder(int museumId, AdmissionOrderRequest request, Guid buyer)

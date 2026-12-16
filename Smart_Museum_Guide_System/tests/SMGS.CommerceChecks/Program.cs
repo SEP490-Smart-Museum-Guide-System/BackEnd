@@ -31,6 +31,10 @@ static bool Valid(object value) => Validator.TryValidateObject(value, new Valida
 Check(!Valid(new ProductRequest { Name = "Test", Price = -1, ResourceIds = [1] }), "Reject negative prices.");
 Check(!Valid(new ProductRequest { Name = "Test", Price = 10, Seats = 0, ResourceIds = [1] }), "Reject zero seats.");
 Check(!Valid(new ProductRequest { Name = "Test", Price = 10, Kind = "subscription", ResourceIds = [1] }), "Reject subscription product kind.");
+Check(Valid(new AdmissionOfferRequest { Name = "Vé nhóm 5 người", Price = 180000, Seats = 5, IsActive = true }), "Accept group admission offer.");
+Check(new AdmissionOfferRequest { Name = "Vé cá nhân", Price = 40000 }.Seats == 1, "Admission offer defaults to 1 seat.");
+Check(!Valid(new AdmissionOfferRequest { Name = "Vé lỗi", Price = 40000, Seats = 0 }), "Reject zero-seat admission offer.");
+Check(!Valid(new AdmissionOfferRequest { Name = "Vé lỗi", Price = 40000, Seats = 1001 }), "Reject admission offer over 1000 seats.");
 Check(!Valid(new RedeemKeyRequest { Key = "guess" }), "Reject short keys.");
 Check(Valid(new RedeemKeyRequest { Key = "Ab3Cd4Ef5G" }), "Accept ten-character group keys.");
 Check(Valid(new RedeemKeyRequest { Key = new string('A', 64) }), "Accept previously issued hex group keys.");

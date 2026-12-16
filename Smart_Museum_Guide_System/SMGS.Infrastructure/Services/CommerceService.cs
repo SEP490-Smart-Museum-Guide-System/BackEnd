@@ -165,6 +165,10 @@ public partial class CommerceService(ApplicationDbContext db,
             && p.Kind == kind && (!museumId.HasValue || p.MuseumId == museumId.Value))
             ?? throw new CommerceException("Sản phẩm không được mở bán.", 404);
         var ticketAmount = quantity.HasValue ? p.Price * quantity.Value : 0m;
+        var admissionSeats = quantity.HasValue ? Math.Max(1, p.Seats) : 0;
+        var totalAdmissionPeople = quantity.HasValue ? quantity.Value * admissionSeats : 0;
+        if (totalAdmissionPeople > 1000)
+            throw new CommerceException("Tổng số người vào cổng cho mỗi đơn tối đa là 1000.");
         if (digitalProductId.HasValue)
         {
             var museum = p.MuseumId;
@@ -176,7 +180,7 @@ public partial class CommerceService(ApplicationDbContext db,
         if (r.VisitDate < LocalToday() || r.VisitDate > LocalToday().AddYears(1)) throw new CommerceException("Ngày tham quan phải từ hôm nay đến tối đa 1 năm tới.");
         EnsureBookingUsable(r.VisitDate, quantity.HasValue ? Math.Min(24, p.ValidityHours.Value) : p.ValidityHours.Value);
         if (!await db.Museums.AnyAsync(m => m.Id == p.MuseumId && m.IsActive)) throw new CommerceException("Bảo tàng ngừng hoạt động.", 409);
-        var seats = p.Kind == "digital" ? p.Seats : quantity!.Value;
+        var seats = p.Kind == "digital" ? p.Seats : totalAdmissionPeople;
         var digitalAmount = p.Kind == "digital" ? p.Price : 0m;
         if (r.CustomSeats is int customSeats)
         {
@@ -236,7 +240,7 @@ public partial class CommerceService(ApplicationDbContext db,
             voucher.CheckoutRequestId = checkoutRequestId;
         }
         if (quantity.HasValue)
-            db.Set<AdmissionTicket>().Add(new AdmissionTicket { OrderId = o.Id, Quantity = quantity.Value,
+            db.Set<AdmissionTicket>().Add(new AdmissionTicket { OrderId = o.Id, Quantity = totalAdmissionPeople,
                 Amount = ticketAmount, Code = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)) });
         try
         {
