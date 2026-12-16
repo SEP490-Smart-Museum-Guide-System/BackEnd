@@ -174,7 +174,7 @@ public partial class CommerceService
             else
             {
                 var visitReport = await VisitReport(museumId, from.Value, to.Value, staff, admin, request.TourId, request.VisitStatus, request.VisitMode);
-                sb.AppendLine("TongLuotHanhTrinh,KhachThamQuan,TuyenCoSan,LoTrinhAICaNhanHoa,DaHoanThanh,DangThamQuan,DaBoDoHetHan,QuetHienVatTrongHanhTrinh");
+                sb.AppendLine("TongLuotHanhTrinh,KhachThamQuan,TuyenCoSan,LoTrinhAICaNhanHoa,DaHoanThanh,DangThamQuan,DaBoDoHetHan,HienVatDaGhiNhan");
                 sb.AppendLine(string.Join(",",
                     visitReport.TotalVisits.ToString(CultureInfo.InvariantCulture),
                     visitReport.UniqueVisitors.ToString(CultureInfo.InvariantCulture),
@@ -184,8 +184,23 @@ public partial class CommerceService
                     visitReport.InProgressVisits.ToString(CultureInfo.InvariantCulture),
                     visitReport.AbandonedVisits.ToString(CultureInfo.InvariantCulture),
                     visitReport.ArtifactViews.ToString(CultureInfo.InvariantCulture)));
+                if (visitReport.RouteBreakdown.Count > 0)
+                {
+                    sb.AppendLine();
+                    sb.AppendLine("TuyenHoacLoTrinh,TongLuot,DaHoanThanh,DangThamQuan,DaBoDoHetHan,HienVatDaGhiNhan");
+                    foreach (var row in visitReport.RouteBreakdown)
+                    {
+                        sb.AppendLine(string.Join(",",
+                            CsvEscape(row.Label),
+                            row.TotalVisits.ToString(CultureInfo.InvariantCulture),
+                            row.CompletedVisits.ToString(CultureInfo.InvariantCulture),
+                            row.InProgressVisits.ToString(CultureInfo.InvariantCulture),
+                            row.AbandonedVisits.ToString(CultureInfo.InvariantCulture),
+                            row.ArtifactViews.ToString(CultureInfo.InvariantCulture)));
+                    }
+                }
                 sb.AppendLine();
-                sb.AppendLine("MaHienVat,TenHienVat,SoLuotQuet");
+                sb.AppendLine("MaHienVat,TenHienVat,SoLuotGhiNhan");
                 foreach (var a in visitReport.PopularArtifacts)
                 {
                     sb.AppendLine(string.Join(",",

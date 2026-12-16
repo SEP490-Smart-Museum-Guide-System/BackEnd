@@ -119,6 +119,16 @@ public record ExportReportResult(
     byte[] Content);
 public record PopularArtifactResponse(int ArtifactId, string ArtifactName, int VisitCount);
 public record DailyVisitMetric(string Date, int Visits, int CompletedVisits);
+public record VisitRouteBreakdownDto(
+    string Key,
+    string Label,
+    string Mode,
+    int? TourId,
+    int TotalVisits,
+    int CompletedVisits,
+    int InProgressVisits,
+    int AbandonedVisits,
+    int ArtifactViews);
 public record VisitReportResponse(int TotalVisits, int UniqueVisitors, int GuidedVisits, int CompletedVisits,
     int ArtifactViews, IReadOnlyList<PopularArtifactResponse> PopularArtifacts)
 {
@@ -127,6 +137,7 @@ public record VisitReportResponse(int TotalVisits, int UniqueVisitors, int Guide
     public int InProgressVisits { get; init; }
     public int AbandonedVisits { get; init; }
     public IReadOnlyList<DailyVisitMetric> DailyStats { get; init; } = [];
+    public IReadOnlyList<VisitRouteBreakdownDto> RouteBreakdown { get; init; } = [];
 }
 public record AccessResponse(bool Allowed, string AccessLevel);
 public record PassResponse(Guid Id, Guid OrderId, int MuseumId, string ProductName, int[] ResourceIds,

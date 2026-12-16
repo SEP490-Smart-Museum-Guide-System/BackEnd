@@ -669,8 +669,79 @@ public partial class CommerceService(ApplicationDbContext db,
                              select new PopularArtifactResponse(g.Key.ArtifactId, g.Key.Name, g.Count()))
                             .Take(10).ToListAsync();
         var visitTimeline = await visits
-            .Select(v => new { v.StartedAt, v.Status })
+            .Select(v => new { v.Id, v.TourId, v.TourVersionId, v.PersonalizedTourId, v.StartedAt, v.Status })
             .ToListAsync();
+
+        var distinctVisitArtifacts = await (
+            from item in db.Set<VisitItem>().AsNoTracking()
+            join visit in visits on item.VisitId equals visit.Id
+            select new { item.VisitId, item.ArtifactId }
+        ).Distinct().ToListAsync();
+        var viewCountsByVisit = distinctVisitArtifacts
+            .GroupBy(x => x.VisitId)
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        var museumTours = await db.Tours.AsNoTracking()
+            .Where(t => t.MuseumId == museumId)
+            .OrderBy(t => t.Id)
+            .Select(t => new { t.Id, t.Title })
+            .ToListAsync();
+        var tourTitleMap = museumTours.ToDictionary(t => t.Id, t => t.Title);
+
+        static string BucketKey(int? tid, int? tvid, Guid? pid)
+        {
+            if (pid.HasValue) return "personalized";
+            if (tid.HasValue) return $"tour-{tid.Value}";
+            if (tvid.HasValue) return "tour-legacy";
+            return "free";
+        }
+
+        var groupedRoutes = visitTimeline
+            .GroupBy(v => BucketKey(v.TourId, v.TourVersionId, v.PersonalizedTourId))
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        VisitRouteBreakdownDto BuildRouteRow(string key, string label, string mode, int? rowTourId)
+        {
+            var list = groupedRoutes.GetValueOrDefault(key);
+            if (list == null || list.Count == 0)
+                return new VisitRouteBreakdownDto(key, label, mode, rowTourId, 0, 0, 0, 0, 0);
+            var done = 0;
+            var active = 0;
+            var abandoned = 0;
+            var rowViews = 0;
+            foreach (var r in list)
+            {
+                if (r.Status == VisitStatus.Completed) done++;
+                else if (r.Status == VisitStatus.InProgress) active++;
+                else if (r.Status == VisitStatus.Abandoned) abandoned++;
+                rowViews += viewCountsByVisit.GetValueOrDefault(r.Id);
+            }
+            return new VisitRouteBreakdownDto(key, label, mode, rowTourId, list.Count, done, active, abandoned, rowViews);
+        }
+
+        var breakdown = new List<VisitRouteBreakdownDto>();
+        if (normalizedMode is null or "guided" or "standard")
+        {
+            var toursToShow = tourId.HasValue
+                ? museumTours.Where(t => t.Id == tourId.Value)
+                : museumTours;
+            foreach (var t in toursToShow)
+                breakdown.Add(BuildRouteRow($"tour-{t.Id}", t.Title, "standard", t.Id));
+
+            foreach (var extraKey in groupedRoutes.Keys.Where(k => k.StartsWith("tour-", StringComparison.Ordinal) && k != "tour-legacy"))
+            {
+                if (int.TryParse(extraKey["tour-".Length..], out var tid) && !tourTitleMap.ContainsKey(tid))
+                    breakdown.Add(BuildRouteRow(extraKey, $"Tuyến #{tid}", "standard", tid));
+            }
+            if (groupedRoutes.ContainsKey("tour-legacy"))
+                breakdown.Add(BuildRouteRow("tour-legacy", "Tuyến theo phiên bản lưu trữ", "standard", null));
+        }
+
+        if (!tourId.HasValue && normalizedMode is null or "guided" or "personalized")
+            breakdown.Add(BuildRouteRow("personalized", "Lộ trình AI cá nhân hóa", "personalized", null));
+
+        if (!tourId.HasValue && normalizedMode is null or "free")
+            breakdown.Add(BuildRouteRow("free", "Tham quan tự do", "free", null));
 
         var dailyStats = visitTimeline
             .GroupBy(v =>
@@ -695,7 +766,8 @@ public partial class CommerceService(ApplicationDbContext db,
             PersonalizedTourVisits = totals?.PersonalizedGuided ?? 0,
             InProgressVisits = totals?.InProgress ?? 0,
             AbandonedVisits = totals?.Abandoned ?? 0,
-            DailyStats = dailyStats
+            DailyStats = dailyStats,
+            RouteBreakdown = breakdown
         };
     }
 
