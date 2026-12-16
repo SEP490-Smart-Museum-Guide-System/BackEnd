@@ -80,9 +80,23 @@ public class MuseumsController(IMuseumService museumService) : ControllerBase
     [HttpDelete("{id:int}")]
     [ProducesResponseType(typeof(ResponseDto<object>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ResponseDto<object>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ResponseDto<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Delete(int id)
     {
         var response = await museumService.DeleteAsync(id);
+        return StatusCode(response.StatusCode, response);
+    }
+
+    /// <summary>
+    /// Kích hoạt lại bảo tàng đã vô hiệu hóa (chỉ Admin).
+    /// </summary>
+    [Authorize(Roles = RoleNames.Admin)]
+    [HttpPost("{id:int}/reactivate")]
+    [ProducesResponseType(typeof(ResponseDto<MuseumResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ResponseDto<MuseumResponseDto>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Reactivate(int id)
+    {
+        var response = await museumService.ReactivateAsync(id);
         return StatusCode(response.StatusCode, response);
     }
 }

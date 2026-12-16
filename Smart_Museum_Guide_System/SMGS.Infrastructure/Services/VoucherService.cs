@@ -13,7 +13,10 @@ public class VoucherService(ApplicationDbContext db, TimeProvider? clock = null)
     public async Task<IReadOnlyList<VoucherOffer>> List(bool includeInactive)
     {
         var today = VietnamDate(UtcNow);
-        return await db.Set<VoucherOffer>().AsNoTracking().Where(v => includeInactive || (v.IsActive && (v.RedeemThrough == null || v.RedeemThrough >= today)))
+        return await db.Set<VoucherOffer>().AsNoTracking()
+            .Where(v => includeInactive || (v.IsActive
+                && (v.RedeemThrough == null || v.RedeemThrough >= today)
+                && (v.Target != "ticket" || v.MuseumId == null || db.Museums.Any(m => m.Id == v.MuseumId && m.IsActive))))
             .OrderByDescending(v => v.Id).ToListAsync();
 
     }
@@ -34,8 +37,13 @@ public class VoucherService(ApplicationDbContext db, TimeProvider? clock = null)
             throw new CommerceException("Thời hạn sử dụng phải từ 1 đến 3650 ngày.");
         if (request.Target == "ticket")
         {
-            if (request.MuseumId is not int museum || !await db.Museums.AnyAsync(m => m.Id == museum))
+            if (request.MuseumId is not int museum)
                 throw new CommerceException("Hãy chọn bảo tàng áp dụng voucher vé.");
+            var targetMuseum = await db.Museums.AsNoTracking().SingleOrDefaultAsync(m => m.Id == museum);
+            if (targetMuseum is null)
+                throw new CommerceException("Hãy chọn bảo tàng áp dụng voucher vé.");
+            if (request.IsActive && !targetMuseum.IsActive)
+                throw new CommerceException("Không thể mở voucher vé cho bảo tàng đã ngừng hoạt động.", 409);
         }
         else if (request.MuseumId.HasValue)
             throw new CommerceException("Voucher phí dịch vụ áp dụng cho các gói số của app.");
@@ -67,6 +75,9 @@ public class VoucherService(ApplicationDbContext db, TimeProvider? clock = null)
             return previous.OfferId == id ? previous : throw new CommerceException("Mã yêu cầu đã được dùng cho voucher khác.", 409);
         var offer = await db.Set<VoucherOffer>().AsNoTracking().SingleOrDefaultAsync(v => v.Id == id && v.IsActive)
             ?? throw new CommerceException("Voucher hiện không còn cho phép đổi.", 404);
+        if (offer.Target == "ticket" && offer.MuseumId is int museumId
+            && !await db.Museums.AsNoTracking().AnyAsync(m => m.Id == museumId && m.IsActive))
+            throw new CommerceException("Bảo tàng áp dụng voucher này đã ngừng hoạt động.", 409);
         var now = UtcNow;
         if (offer.RedeemThrough is DateOnly lastDay && VietnamDate(now) > lastDay)
             throw new CommerceException("Voucher đã hết hạn đổi điểm.", 409);

@@ -128,4 +128,129 @@ public class MuseumRepository(ApplicationDbContext db) : IMuseumRepository
         if (db.Entry(museum).State == EntityState.Detached) db.Museums.Update(museum);
         await db.SaveChangesAsync();
     }
+
+    private static TimeZoneInfo VisitTimeZone => TimeZoneInfo.FindSystemTimeZoneById(
+        OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Ho_Chi_Minh");
+
+    public async Task<MuseumDeactivationResult> DeactivateAsync(int id, CancellationToken cancellationToken = default)
+    {
+        var useTx = db.Database.IsNpgsql() || !string.Equals(db.Database.ProviderName, "Microsoft.EntityFrameworkCore.InMemory", StringComparison.Ordinal);
+        await using var transaction = useTx && db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(cancellationToken)
+            : null;
+
+        var museum = db.Database.IsNpgsql()
+            ? await db.Museums
+                .FromSqlInterpolated($"SELECT * FROM museums WHERE \"Id\" = {id} FOR UPDATE")
+                .SingleOrDefaultAsync(cancellationToken)
+            : await db.Museums.SingleOrDefaultAsync(m => m.Id == id, cancellationToken);
+
+        if (museum is null)
+            return new(false, false, 0, 0, 0);
+
+        if (!museum.IsActive)
+            return new(true, true, 0, 0, 0);
+
+        var utcNow = DateTime.UtcNow;
+        var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(utcNow, VisitTimeZone));
+
+        var activePaidOrders = await db.PurchaseOrders.AsNoTracking()
+            .CountAsync(o => o.MuseumId == id
+                && o.Status == "paid"
+                && o.CancelledAt == null
+                && (o.VisitDate >= localToday || (o.ExpiresAt != null && o.ExpiresAt > utcNow)),
+                cancellationToken);
+
+        var inProgressVisits = await db.Visits.AsNoTracking()
+            .CountAsync(v => v.MuseumId == id && v.Status == VisitStatus.InProgress, cancellationToken);
+
+        if (activePaidOrders > 0 || inProgressVisits > 0)
+        {
+            if (transaction is not null) await transaction.RollbackAsync(cancellationToken);
+            return new(true, false, activePaidOrders, inProgressVisits, 0);
+        }
+
+        museum.IsActive = false;
+
+        var activeProducts = await db.CommerceProducts
+            .Where(p => p.MuseumId == id && p.IsActive)
+            .ToListAsync(cancellationToken);
+        foreach (var product in activeProducts)
+            product.IsActive = false;
+
+        var activeTicketVouchers = await db.Set<VoucherOffer>()
+            .Where(v => v.Target == "ticket" && v.MuseumId == id && v.IsActive)
+            .ToListAsync(cancellationToken);
+        foreach (var offer in activeTicketVouchers)
+            offer.IsActive = false;
+
+        var pendingOrders = await db.PurchaseOrders
+            .Where(o => o.MuseumId == id && o.Status == "pending" && o.CancelledAt == null)
+            .ToListAsync(cancellationToken);
+
+        if (pendingOrders.Count > 0)
+        {
+            var pendingOrderIds = pendingOrders.Select(o => o.Id).ToArray();
+            var walletPaymentsByOrder = (await db.WalletTransactions
+                .Where(t => t.OrderId != null && pendingOrderIds.Contains(t.OrderId.Value) && t.Type == "payment")
+                .GroupBy(t => t.OrderId!.Value)
+                .Select(g => new { OrderId = g.Key, Paid = -g.Sum(t => t.Amount) })
+                .ToListAsync(cancellationToken))
+                .ToDictionary(x => x.OrderId, x => x.Paid);
+
+            var vouchersByOrder = (await db.Set<RedeemedVoucher>()
+                .Where(v => v.OrderId != null && pendingOrderIds.Contains(v.OrderId.Value))
+                .ToListAsync(cancellationToken))
+                .GroupBy(v => v.OrderId!.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var pendingAttempts = await db.PaymentAttempts
+                .Where(a => pendingOrderIds.Contains(a.OrderId) && a.Status == "pending")
+                .ToListAsync(cancellationToken);
+
+            foreach (var order in pendingOrders)
+            {
+                var walletPaid = walletPaymentsByOrder.GetValueOrDefault(order.Id, 0m);
+                var refund = Math.Min(order.Amount, Math.Max(0m, walletPaid));
+                order.RefundedAmount = refund;
+                if (refund > 0m)
+                {
+                    db.WalletTransactions.Add(new WalletTransaction
+                    {
+                        UserId = order.BuyerId,
+                        OrderId = order.Id,
+                        Amount = refund,
+                        Currency = order.Currency,
+                        Type = "refund",
+                        Description = $"Hoàn tiền ví do bảo tàng ngừng hoạt động (đơn {order.Id:N})",
+                        CreatedAt = utcNow
+                    });
+                }
+
+                if (vouchersByOrder.TryGetValue(order.Id, out var vouchers))
+                {
+                    foreach (var voucher in vouchers)
+                    {
+                        voucher.OrderId = null;
+                        voucher.CheckoutRequestId = null;
+                        voucher.DiscountAmount = 0m;
+                    }
+                }
+
+                order.Status = "cancelled";
+                order.CancelledAt = utcNow;
+            }
+
+            foreach (var attempt in pendingAttempts)
+            {
+                attempt.Status = "failed";
+                attempt.FailureReason = "Bảo tàng ngừng hoạt động.";
+                attempt.CompletedAt = utcNow;
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+        return new(true, false, 0, 0, pendingOrders.Count);
+    }
 }

@@ -81,9 +81,16 @@ public partial class CommerceService(ApplicationDbContext db,
         await db.SaveChangesAsync(); return resource;
     }
 
+    private async Task EnsureMuseumActive(int museumId)
+    {
+        if (!await db.Museums.AsNoTracking().AnyAsync(m => m.Id == museumId && m.IsActive))
+            throw new CommerceException("Bảo tàng ngừng hoạt động.", 409);
+    }
+
     public async Task<IReadOnlyList<ProductResponse>> Products(int museumId, bool includeInactive, Guid? staff, bool admin)
     {
         if (includeInactive) await StaffAccess(museumId, staff ?? Guid.Empty, admin);
+        else if (!await db.Museums.AsNoTracking().AnyAsync(m => m.Id == museumId && m.IsActive)) return [];
         return (await db.CommerceProducts.AsNoTracking().Where(p => p.MuseumId == museumId && p.Kind == "digital" && (includeInactive || p.IsActive))
             .OrderBy(p => p.Id).ToListAsync()).Select(p => !includeInactive && System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en"
                 ? Map(p) with { Name = p.NameEn ?? p.Name, Benefits = p.BenefitsEn ?? p.BenefitsVi } : Map(p) with { Benefits = p.BenefitsVi }).ToList();
@@ -92,6 +99,7 @@ public partial class CommerceService(ApplicationDbContext db,
     public async Task<ProductResponse> ConfigureProduct(int museumId, int? id, ProductRequest r, Guid staff, bool admin)
     {
         await StaffAccess(museumId, staff, admin);
+        if (r.IsActive) await EnsureMuseumActive(museumId);
         if (r.IsActive && r.ValidityHours == null)
             throw new CommerceException("Gói đang mở bán cần cấu hình thời hạn sử dụng.");
         var ids = r.ResourceIds.Distinct().Order().ToArray();
@@ -266,6 +274,7 @@ public partial class CommerceService(ApplicationDbContext db,
         if (order.Status == "paid")
             return await db.PaymentAttempts.SingleAsync(a => a.OrderId == order.Id && a.Status == "succeeded");
         if (order.Status != "pending") throw new CommerceException("Đơn hàng đã đóng hoặc đã hủy.", 409);
+        await EnsureMuseumActive(order.MuseumId);
         if (order.VisitDate < LocalToday()) throw new CommerceException("Ngày tham quan đã qua; không thể thanh toán đơn này.", 409);
         EnsureBookingUsable(order.VisitDate, PaymentValidityHours(order));
         var alreadyPaidByWallet = -(await db.WalletTransactions.Where(t => t.OrderId == order.Id && t.Type == "payment")
@@ -310,8 +319,9 @@ public partial class CommerceService(ApplicationDbContext db,
                 throw new CommerceException("Hãy chọn món cần hủy trong đơn mua chung.", 409);
             if (order.ProductKind == AdmissionKind && await db.Set<AdmissionCheckIn>().AnyAsync(c => c.OrderId == order.Id))
                 throw new CommerceException("Vé đã được sử dụng và không thể hủy.", 409);
+            var museumActive = await db.Museums.AsNoTracking().AnyAsync(m => m.Id == order.MuseumId && m.IsActive);
             var daysBefore = order.VisitDate.DayNumber - LocalToday().DayNumber;
-            var rate = daysBefore >= 3 ? 1m : daysBefore == 2 ? 0.5m : 0m;
+            var rate = !museumActive || daysBefore >= 3 ? 1m : daysBefore == 2 ? 0.5m : 0m;
             refund = decimal.Round(order.Amount * rate, 2, MidpointRounding.AwayFromZero);
             order.RefundedAmount = refund;
         }
@@ -347,6 +357,7 @@ public partial class CommerceService(ApplicationDbContext db,
         await using var tx = await db.Database.BeginTransactionAsync();
         var o = await LockOrder(orderId); Owner(o, buyer);
         if (o.Status != "pending") throw new CommerceException("Đơn hàng đã thanh toán.", 409);
+        await EnsureMuseumActive(o.MuseumId);
         if (o.VisitDate < LocalToday()) throw new CommerceException("Ngày tham quan đã qua; không thể thanh toán đơn này.", 409);
         EnsureBookingUsable(o.VisitDate, PaymentValidityHours(o));
         // Repeating a request returns the same pending attempt. Retry after failure creates a new record.
@@ -380,7 +391,11 @@ public partial class CommerceService(ApplicationDbContext db,
             return a;
         }
         if (o.Status != "pending") throw new CommerceException("Đơn hàng đã thanh toán.", 409);
-        if (r.Succeeded) EnsureBookingUsable(o.VisitDate, PaymentValidityHours(o));
+        if (r.Succeeded)
+        {
+            await EnsureMuseumActive(o.MuseumId);
+            EnsureBookingUsable(o.VisitDate, PaymentValidityHours(o));
+        }
         if (r.Succeeded && reference == null) throw new CommerceException("Cần mã tham chiếu xác nhận thanh toán.");
         if (!r.Succeeded && string.IsNullOrWhiteSpace(r.FailureReason)) throw new CommerceException("Cần lý do giao dịch thất bại.");
         if (reference != null && await db.PaymentAttempts.AnyAsync(x => x.Id != a.Id && x.Reference == reference))
@@ -448,6 +463,7 @@ public partial class CommerceService(ApplicationDbContext db,
     {
         await using var tx = await db.Database.BeginTransactionAsync();
         var o = await LockOrder(orderId); Owner(o, buyer); Paid(o);
+        await EnsureMuseumActive(o.MuseumId);
         if (o.ProductKind == AdmissionKind || o.DigitalCancelledAt.HasValue)
             throw new CommerceException("Đơn không có gói số còn hiệu lực.", 409);
         if (o.Seats <= 1) throw new CommerceException("Chỉ gói nhiều người có key.");
@@ -465,6 +481,7 @@ public partial class CommerceService(ApplicationDbContext db,
         await using var tx = await db.Database.BeginTransactionAsync();
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({user.ToString()}, 0))");
         var o = await LockOrder(id);
+        await EnsureMuseumActive(o.MuseumId);
         if (o.DigitalCancelledAt.HasValue) throw new CommerceException("Gói số đã hủy.", 409);
         if (o.GroupKeyHash != hash) throw new CommerceException("Key đã được thay đổi.", 409);
         if (o.Status != "paid" || o.ExpiresAt == null || LocalToday() > o.VisitDate || o.CancelledAt != null)
@@ -501,12 +518,15 @@ public partial class CommerceService(ApplicationDbContext db,
 
     public async Task<IReadOnlyList<PassResponse>> Passes(Guid user, int page, int pageSize)
     {
-        var items = await (from p in db.MuseumPasses.AsNoTracking() join o in db.PurchaseOrders on p.OrderId equals o.Id
-            where p.UserId == user orderby p.ClaimedAt descending, p.Id select new { Pass = p, Order = o })
+        var items = await (from p in db.MuseumPasses.AsNoTracking()
+            join o in db.PurchaseOrders.AsNoTracking() on p.OrderId equals o.Id
+            join m in db.Museums.AsNoTracking() on o.MuseumId equals m.Id
+            where p.UserId == user orderby p.ClaimedAt descending, p.Id select new { Pass = p, Order = o, MuseumActive = m.IsActive })
             .Skip((Math.Max(1, page) - 1) * Math.Clamp(pageSize, 1, 100)).Take(Math.Clamp(pageSize, 1, 100)).ToListAsync();
         return items.Select(x => new PassResponse(x.Pass.Id, x.Order.Id, x.Order.MuseumId, x.Order.ProductName,
             ResourceIds(x.Order.ResourceIdsJson), x.Pass.ClaimedAt, x.Pass.RevokedAt,
-            x.Pass.RevokedAt.HasValue && x.Pass.RevokedAt.Value > DateTime.UtcNow
+            x.MuseumActive
+                && x.Pass.RevokedAt.HasValue && x.Pass.RevokedAt.Value > DateTime.UtcNow
                 && x.Order.Status == "paid" && x.Order.CancelledAt == null && x.Order.DigitalCancelledAt == null)).ToList();
     }
 
@@ -657,6 +677,8 @@ public partial class CommerceService(ApplicationDbContext db,
     {
         var r = await db.CommerceResources.AsNoTracking().SingleOrDefaultAsync(r => r.Id == resourceId)
             ?? throw new CommerceException("Không tìm thấy dịch vụ.", 404);
+        if (!await db.Museums.AsNoTracking().AnyAsync(m => m.Id == r.MuseumId && m.IsActive))
+            return new(false, r.AccessLevel);
         if (r.AccessLevel == "free") return new(true, "free");
         var ids = await GrantedResourceIds(db, r.MuseumId, user);
         return new(ids.Contains(resourceId), "premium");
@@ -714,7 +736,7 @@ public partial class CommerceService(ApplicationDbContext db,
 
     public async Task<bool> CanReadArtifact(int artifactId, Guid? user)
     {
-        var a = await db.Artifacts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == artifactId && a.IsActive);
+        var a = await db.Artifacts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == artifactId && a.IsActive && a.Museum!.IsActive);
         if (a == null) return false;
         var r = await db.CommerceResources.AsNoTracking().OrderBy(r => r.Id).FirstOrDefaultAsync(r => r.ArtifactId == artifactId);
         if (r == null) return a.AccessLevel == "free";
@@ -724,7 +746,7 @@ public partial class CommerceService(ApplicationDbContext db,
     public async Task<bool> CanUsePremiumArtifactFeatures(int artifactId, Guid? user)
     {
         var artifact = await db.Artifacts.AsNoTracking()
-            .SingleOrDefaultAsync(a => a.Id == artifactId && a.IsActive);
+            .SingleOrDefaultAsync(a => a.Id == artifactId && a.IsActive && a.Museum!.IsActive);
         if (artifact is null) return false;
         // Free artifacts: full content (info, images, audio, 3D) for everyone, no package needed.
         if (string.Equals(artifact.AccessLevel, "free", StringComparison.OrdinalIgnoreCase)) return true;

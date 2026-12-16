@@ -26,6 +26,7 @@ public partial class CommerceService
                 paidAttempt.Reference?.StartsWith("WALLET:", StringComparison.Ordinal) == true);
         }
         if (order.Status != "pending") throw new CommerceException("Đơn hàng đã đóng hoặc đã hủy.", 409);
+        await EnsureMuseumActive(order.MuseumId);
         if (order.VisitDate < LocalToday()) throw new CommerceException("Ngày tham quan đã qua; không thể thanh toán đơn này.", 409);
         EnsureBookingUsable(order.VisitDate, PaymentValidityHours(order));
 
@@ -140,6 +141,8 @@ public partial class CommerceService
             return new(true, true, "Giao dịch đã được xử lý.");
         if (attempt.Status != "pending" || order.Status != "pending")
             return new(true, false, "Đơn hàng hoặc giao dịch đã đóng; cần đối soát.");
+        if (!await db.Museums.AsNoTracking().AnyAsync(m => m.Id == order.MuseumId && m.IsActive))
+            return new(true, false, "Bảo tàng ngừng hoạt động; khoản tiền cần được đối soát.");
         if (ScheduledExpiry(order.VisitDate, PaymentValidityHours(order)) <= now.UtcDateTime)
             return new(true, false, "Đơn đã hết hạn sử dụng; khoản tiền cần được đối soát.");
         if (await db.PaymentAttempts.AnyAsync(a => a.Reference == reference))

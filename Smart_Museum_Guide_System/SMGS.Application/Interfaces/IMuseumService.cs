@@ -12,4 +12,5 @@ public interface IMuseumService
     Task<ResponseDto<MuseumResponseDto>> CreateAsync(CreateMuseumRequestDto dto);
     Task<ResponseDto<MuseumResponseDto>> UpdateAsync(int id, UpdateMuseumRequestDto dto);
     Task<ResponseDto<object>> DeleteAsync(int id);
+    Task<ResponseDto<MuseumResponseDto>> ReactivateAsync(int id);
 }

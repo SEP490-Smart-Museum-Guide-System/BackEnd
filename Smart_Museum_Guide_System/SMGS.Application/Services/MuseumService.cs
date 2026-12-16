@@ -142,13 +142,44 @@ public class MuseumService(IMuseumRepository museumRepo) : IMuseumService
 
     public async Task<ResponseDto<object>> DeleteAsync(int id)
     {
-        var museum = await museumRepo.GetByIdAsync(id);
-        if (museum is null)
+        var result = await museumRepo.DeactivateAsync(id);
+        if (!result.Found)
             return ResponseDto<object>.Fail("Không tìm thấy bảo tàng.", 404);
 
-        museum.IsActive = false;
-        await museumRepo.UpdateAsync(museum);
-        return ResponseDto<object>.Success(null!, "Đã vô hiệu hóa bảo tàng thành công.");
+        if (result.ActivePaidOrders > 0 || result.InProgressVisits > 0)
+        {
+            var reasons = new List<string>();
+            if (result.ActivePaidOrders > 0)
+                reasons.Add($"{result.ActivePaidOrders} đơn vé/gói dịch vụ đã thanh toán còn hiệu lực");
+            if (result.InProgressVisits > 0)
+                reasons.Add($"{result.InProgressVisits} lượt tham quan đang diễn ra");
+            return ResponseDto<object>.Fail(
+                $"Không thể vô hiệu hóa bảo tàng vì vẫn còn {string.Join(" và ", reasons)}. Vui lòng xử lý hoàn tiền/hủy đơn hoặc chờ hoàn tất trước khi vô hiệu hóa.",
+                409);
+        }
+
+        if (result.AlreadyInactive)
+            return ResponseDto<object>.Success(null!, "Bảo tàng đã ở trạng thái vô hiệu hóa.");
+
+        var message = result.CancelledPendingOrders > 0
+            ? $"Đã vô hiệu hóa bảo tàng thành công và tự động hủy {result.CancelledPendingOrders} đơn chờ thanh toán."
+            : "Đã vô hiệu hóa bảo tàng thành công.";
+        return ResponseDto<object>.Success(null!, message);
+    }
+
+    public async Task<ResponseDto<MuseumResponseDto>> ReactivateAsync(int id)
+    {
+        var museum = await museumRepo.GetByIdAsync(id);
+        if (museum is null)
+            return ResponseDto<MuseumResponseDto>.Fail("Không tìm thấy bảo tàng.", 404);
+
+        if (!museum.IsActive)
+        {
+            museum.IsActive = true;
+            await museumRepo.UpdateAsync(museum);
+        }
+
+        return ResponseDto<MuseumResponseDto>.Success(MapToDto(museum), "Đã kích hoạt lại bảo tàng thành công.");
     }
 
     private async Task<bool> ValidCategories(int[]? ids) =>

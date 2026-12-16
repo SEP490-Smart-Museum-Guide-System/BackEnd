@@ -79,6 +79,24 @@ Console.WriteLine("SePay signature, endpoint and NotificationsController checks 
 foreach (var action in new[] { nameof(VouchersController.Manage), nameof(VouchersController.Create), nameof(VouchersController.Update) })
     Check(typeof(VouchersController).GetMethod(action)!.GetCustomAttribute<AuthorizeAttribute>()?.Roles == RoleNames.Admin,
         "Only admins can change voucher offers.");
+Check(typeof(MuseumsController).GetMethod(nameof(MuseumsController.Reactivate))!.GetCustomAttribute<AuthorizeAttribute>()?.Roles == RoleNames.Admin,
+    "Only admins can reactivate museums.");
+{
+    var blockingRepo = new StubMuseumRepository(new(true, false, ActivePaidOrders: 2, InProgressVisits: 1, CancelledPendingOrders: 0));
+    var blocked = await new MuseumService(blockingRepo).DeleteAsync(1);
+    Check(blocked.StatusCode == 409 && blocked.Message.Contains("2 đơn vé/gói dịch vụ") && blocked.Message.Contains("1 lượt tham quan"),
+        "MuseumService.DeleteAsync returns 409 when active paid orders or in-progress visits exist.");
+
+    var cleanRepo = new StubMuseumRepository(new(true, false, ActivePaidOrders: 0, InProgressVisits: 0, CancelledPendingOrders: 3));
+    var deleted = await new MuseumService(cleanRepo).DeleteAsync(1);
+    Check(deleted.StatusCode == 200 && deleted.Message.Contains("3 đơn chờ thanh toán"),
+        "MuseumService.DeleteAsync succeeds and reports cancelled pending orders.");
+
+    var reactivated = await new MuseumService(cleanRepo).ReactivateAsync(1);
+    Check(reactivated.StatusCode == 200 && reactivated.Data?.IsActive == true,
+        "MuseumService.ReactivateAsync reactivates an inactive museum.");
+}
+Console.WriteLine("Museum deactivation and reactivation unit checks passed.");
 if (!args.Contains("--database")) return;
 
 var api = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../SMGS.API"));
@@ -330,5 +348,17 @@ sealed class VoucherClock(DateTimeOffset now) : TimeProvider
 {
     public DateTimeOffset Now { get; set; } = now;
     public override DateTimeOffset GetUtcNow() => Now;
+}
+
+sealed class StubMuseumRepository(MuseumDeactivationResult deactivateResult) : IMuseumRepository
+{
+    private readonly Museum museum = new() { Id = 1, Name = "Test Museum", IsActive = false };
+    public Task<(IList<MuseumDiscoveryItem> Items, int TotalCount)> DiscoverAsync(MuseumDiscoveryQuery query, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    public Task<Museum?> GetByIdAsync(int id, CancellationToken cancellationToken = default) => Task.FromResult<Museum?>(id == 1 ? museum : null);
+    public Task<(IList<Museum> Items, int TotalCount)> GetPagedAsync(string? keyword, bool? isActive, int page, int pageSize) => throw new NotImplementedException();
+    public Task<bool> ExistsByNameAsync(string name, int? excludeId = null) => Task.FromResult(false);
+    public Task<Museum> CreateAsync(Museum m) => Task.FromResult(m);
+    public Task UpdateAsync(Museum m) => Task.CompletedTask;
+    public Task<MuseumDeactivationResult> DeactivateAsync(int id, CancellationToken cancellationToken = default) => Task.FromResult(deactivateResult);
 }
 

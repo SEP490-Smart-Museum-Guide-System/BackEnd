@@ -12,6 +12,7 @@ public partial class CommerceService
     public async Task<IReadOnlyList<AdmissionOffer>> AdmissionOffers(int museumId, Guid? staff, bool admin)
     {
         if (staff.HasValue) await StaffAccess(museumId, staff.Value, admin);
+        else if (!await db.Museums.AsNoTracking().AnyAsync(m => m.Id == museumId && m.IsActive)) return [];
         return await db.CommerceProducts.AsNoTracking()
             .Where(p => p.MuseumId == museumId && p.Kind == AdmissionKind && (staff.HasValue || p.IsActive))
             .OrderBy(p => p.Id)
@@ -22,6 +23,7 @@ public partial class CommerceService
     public async Task<AdmissionOffer> SaveAdmissionOffer(int museumId, int? id, AdmissionOfferRequest request, Guid staff, bool admin)
     {
         await StaffAccess(museumId, staff, admin);
+        if (request.IsActive) await EnsureMuseumActive(museumId);
         var product = id.HasValue
             ? await db.CommerceProducts.SingleOrDefaultAsync(p => p.Id == id && p.MuseumId == museumId && p.Kind == AdmissionKind)
                 ?? throw new CommerceException("Không tìm thấy cấu hình vé.", 404)
@@ -97,6 +99,7 @@ public partial class CommerceService
         if (request.OperationId == Guid.Empty || request.Quantity < 1)
             throw new CommerceException("Cần mã thao tác và số người hợp lệ.");
         await StaffAccess(museumId, staff, admin);
+        await EnsureMuseumActive(museumId);
         var found = await FindAdmissionByCode(request.Code);
         await using var tx = await db.Database.BeginTransactionAsync();
         var order = await LockOrder(found.OrderId);
@@ -139,8 +142,9 @@ public partial class CommerceService
             throw new CommerceException("Món này đã được hủy.", 409);
         if (cancelTicket && await UsedSeats(orderId) > 0)
             throw new CommerceException("Vé đã check-in và không thể hủy.", 409);
+        var museumActive = await db.Museums.AsNoTracking().AnyAsync(m => m.Id == order.MuseumId && m.IsActive);
         var daysBefore = order.VisitDate.DayNumber - LocalToday().DayNumber;
-        var rate = daysBefore >= 3 ? 1m : daysBefore == 2 ? 0.5m : 0m;
+        var rate = !museumActive || daysBefore >= 3 ? 1m : daysBefore == 2 ? 0.5m : 0m;
         var refund = decimal.Round((cancelTicket ? ticket.Amount : order.Amount - ticket.Amount) * rate, 2, MidpointRounding.AwayFromZero);
         var now = DateTime.UtcNow;
         if (cancelTicket)
