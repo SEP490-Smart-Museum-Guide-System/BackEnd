@@ -194,7 +194,9 @@ public static class NotificationSchemaBootstrapper
         CREATE INDEX IF NOT EXISTS "IX_guide_chat_messages_ArtifactId" ON "guide_chat_messages" ("ArtifactId");
         CREATE INDEX IF NOT EXISTS "IX_guide_chat_messages_UserId_ArtifactId_CreatedAt" ON "guide_chat_messages" ("UserId", "ArtifactId", "CreatedAt");
         CREATE INDEX IF NOT EXISTS "IX_guide_chat_messages_MuseumId_Supported_CreatedAt" ON "guide_chat_messages" ("MuseumId", "Supported", "CreatedAt");
+        """;
 
+    public const string CreateStaffAiDraftJobsSql = """
         CREATE TABLE IF NOT EXISTS "staff_ai_draft_jobs" (
             "Id" uuid PRIMARY KEY,
             "ArtifactId" integer NOT NULL REFERENCES "artifacts" ("Id") ON DELETE CASCADE,
@@ -225,7 +227,22 @@ public static class NotificationSchemaBootstrapper
         {
             using var scope = services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            await db.Database.ExecuteSqlRawAsync(CreateTableSql);
+            try
+            {
+                await db.Database.ExecuteSqlRawAsync(CreateTableSql);
+            }
+            catch
+            {
+                // Ignore if an earlier legacy bootstrap statement is not applicable.
+            }
+            try
+            {
+                await db.Database.ExecuteSqlRawAsync(CreateStaffAiDraftJobsSql);
+            }
+            catch
+            {
+                // Ignore during design-time or when database is not yet initialized.
+            }
             try
             {
                 await db.Database.MigrateAsync();

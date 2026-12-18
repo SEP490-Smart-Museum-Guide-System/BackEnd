@@ -19,6 +19,8 @@ public class StaffAiDraftJobService(
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _activeJobs = new();
     private readonly ConcurrentDictionary<(int ArtifactId, string Mode), Guid> _activeByArtifactMode = new();
+    private readonly SemaphoreSlim _schemaGate = new(1, 1);
+    private volatile bool _tableEnsured;
 
     private sealed class StoredResultState
     {
@@ -536,6 +538,22 @@ public class StaffAiDraftJobService(
         return doc.RootElement.Clone();
     }
 
+    private async Task EnsureTableAsync(ApplicationDbContext db, CancellationToken ct)
+    {
+        if (_tableEnsured) return;
+        await _schemaGate.WaitAsync(ct);
+        try
+        {
+            if (_tableEnsured) return;
+            await db.Database.ExecuteSqlRawAsync(NotificationSchemaBootstrapper.CreateStaffAiDraftJobsSql, ct);
+            _tableEnsured = true;
+        }
+        finally
+        {
+            _schemaGate.Release();
+        }
+    }
+
     private static async Task<DbConnection> OpenConnectionAsync(ApplicationDbContext db, CancellationToken ct)
     {
         var conn = db.Database.GetDbConnection();
@@ -544,17 +562,19 @@ public class StaffAiDraftJobService(
         return conn;
     }
 
-    private static void AddParam(DbCommand cmd, string name, object? value)
+    private static void AddParam(DbCommand cmd, string name, object? value, DbType? dbType = null)
     {
         var p = cmd.CreateParameter();
         p.ParameterName = name;
+        if (dbType.HasValue) p.DbType = dbType.Value;
         p.Value = value ?? DBNull.Value;
         cmd.Parameters.Add(p);
     }
 
-    private static async Task InsertJobAsync(
+    private async Task InsertJobAsync(
         ApplicationDbContext db, StaffAiDraftJobDto dto, Guid userId, string audience, string tone, string sourceText, CancellationToken ct)
     {
+        await EnsureTableAsync(db, ct);
         var conn = await OpenConnectionAsync(db, ct);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
@@ -565,7 +585,7 @@ public class StaffAiDraftJobService(
             VALUES
                 (@id, @artifactId, @userId, @mode, @langScope, @count,
                  @difficulty, @audience, @tone, @sourceText, @status, @step,
-                 @progress, @error, @resultJson, @createdAt, @updatedAt, @completedAt);
+                 @progress, @error, @resultJson, @createdAt, @updatedAt, NULL);
             """;
         AddParam(cmd, "@id", dto.JobId);
         AddParam(cmd, "@artifactId", dto.ArtifactId);
@@ -584,11 +604,10 @@ public class StaffAiDraftJobService(
         AddParam(cmd, "@resultJson", dto.Result.GetRawText());
         AddParam(cmd, "@createdAt", dto.CreatedAt);
         AddParam(cmd, "@updatedAt", dto.UpdatedAt);
-        AddParam(cmd, "@completedAt", dto.CompletedAt);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private static async Task UpdateJobAsync(
+    private async Task UpdateJobAsync(
         ApplicationDbContext db,
         Guid jobId,
         string status,
@@ -599,19 +618,31 @@ public class StaffAiDraftJobService(
         DateTime? completedAt,
         CancellationToken ct)
     {
+        await EnsureTableAsync(db, ct);
         var conn = await OpenConnectionAsync(db, ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            UPDATE "staff_ai_draft_jobs"
-            SET "Status" = @status,
-                "CurrentStep" = @step,
-                "ProgressMessage" = @progress,
-                "ErrorMessage" = @error,
-                "ResultJson" = @resultJson,
-                "UpdatedAt" = @updatedAt,
-                "CompletedAt" = COALESCE(@completedAt, "CompletedAt")
-            WHERE "Id" = @id AND "Status" <> 'dismissed';
-            """;
+        cmd.CommandText = completedAt.HasValue
+            ? """
+              UPDATE "staff_ai_draft_jobs"
+              SET "Status" = @status,
+                  "CurrentStep" = @step,
+                  "ProgressMessage" = @progress,
+                  "ErrorMessage" = @error,
+                  "ResultJson" = @resultJson,
+                  "UpdatedAt" = @updatedAt,
+                  "CompletedAt" = @completedAt
+              WHERE "Id" = @id AND "Status" <> 'dismissed';
+              """
+            : """
+              UPDATE "staff_ai_draft_jobs"
+              SET "Status" = @status,
+                  "CurrentStep" = @step,
+                  "ProgressMessage" = @progress,
+                  "ErrorMessage" = @error,
+                  "ResultJson" = @resultJson,
+                  "UpdatedAt" = @updatedAt
+              WHERE "Id" = @id AND "Status" <> 'dismissed';
+              """;
         AddParam(cmd, "@id", jobId);
         AddParam(cmd, "@status", status);
         AddParam(cmd, "@step", step);
@@ -619,12 +650,14 @@ public class StaffAiDraftJobService(
         AddParam(cmd, "@error", error);
         AddParam(cmd, "@resultJson", JsonSerializer.Serialize(state, JsonOptions));
         AddParam(cmd, "@updatedAt", DateTime.UtcNow);
-        AddParam(cmd, "@completedAt", completedAt);
+        if (completedAt.HasValue)
+            AddParam(cmd, "@completedAt", completedAt.Value);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private static async Task MarkDismissedAsync(ApplicationDbContext db, int artifactId, Guid jobId, CancellationToken ct)
+    private async Task MarkDismissedAsync(ApplicationDbContext db, int artifactId, Guid jobId, CancellationToken ct)
     {
+        await EnsureTableAsync(db, ct);
         var conn = await OpenConnectionAsync(db, ct);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
@@ -638,8 +671,9 @@ public class StaffAiDraftJobService(
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private static async Task<StaffAiDraftJobDto?> LoadJobAsync(ApplicationDbContext db, int artifactId, Guid jobId, CancellationToken ct)
+    private async Task<StaffAiDraftJobDto?> LoadJobAsync(ApplicationDbContext db, int artifactId, Guid jobId, CancellationToken ct)
     {
+        await EnsureTableAsync(db, ct);
         var conn = await OpenConnectionAsync(db, ct);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
@@ -656,8 +690,9 @@ public class StaffAiDraftJobService(
         return await reader.ReadAsync(ct) ? ReadDto(reader) : null;
     }
 
-    private static async Task<StaffAiDraftJobDto?> LoadLatestJobAsync(ApplicationDbContext db, int artifactId, string? mode, CancellationToken ct)
+    private async Task<StaffAiDraftJobDto?> LoadLatestJobAsync(ApplicationDbContext db, int artifactId, string? mode, CancellationToken ct)
     {
+        await EnsureTableAsync(db, ct);
         var conn = await OpenConnectionAsync(db, ct);
         await using var cmd = conn.CreateCommand();
         var hasMode = mode is "quiz" or "narration";
