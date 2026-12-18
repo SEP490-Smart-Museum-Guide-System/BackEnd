@@ -77,6 +77,19 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
         return await query.AnyAsync();
     }
 
+    public async Task<bool> ExistsByNameAsync(int museumId, string name, int? excludeId = null)
+    {
+        var normalized = name.Trim().ToLower();
+        var query = db.Artifacts.Where(a =>
+            a.MuseumId == museumId &&
+            a.Name.ToLower() == normalized);
+
+        if (excludeId.HasValue)
+            query = query.Where(a => a.Id != excludeId.Value);
+
+        return await query.AnyAsync();
+    }
+
     private async Task<bool> ExistsByCodeAsync(int museumId, string code, int? excludeId = null)
     {
         var normalized = code.Trim().ToLower();
@@ -104,6 +117,12 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
         await using var transaction = await db.Database.BeginTransactionAsync();
         if (await LockMuseumAsync(artifact.MuseumId) is null)
             return (null, "Không tìm thấy bảo tàng.");
+
+        if (string.IsNullOrWhiteSpace(artifact.Name))
+            return (null, "Tên hiện vật không được để trống.");
+
+        if (await ExistsByNameAsync(artifact.MuseumId, artifact.Name))
+            return (null, "Tên hiện vật đã tồn tại trong bảo tàng này.");
 
         if (artifact.GalleryId is int galleryId &&
             !await (from gallery in db.Galleries
@@ -159,6 +178,8 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
         if (checkCode)
         {
             await LockMuseumAsync(artifact.MuseumId);
+            if (await ExistsByNameAsync(artifact.MuseumId, artifact.Name, artifact.Id))
+                return false;
             if (!string.IsNullOrWhiteSpace(artifact.Code) &&
                 await ExistsByCodeAsync(artifact.MuseumId, artifact.Code, artifact.Id))
                 return false;

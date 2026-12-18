@@ -120,6 +120,18 @@ internal static class DatabaseChecks
             Check(savedArtifact.CreatedBy == adminUser.Id && savedArtifact.CreatedAt.Kind == DateTimeKind.Utc,
                 "Artifact creation must persist the creator and UTC timestamp.");
 
+            var duplicateName = await artifactService.CreateAsync(new CreateArtifactRequestDto
+            {
+                MuseumId = codeMuseum.Id, Name = "  first  "
+            }, adminUser.Id);
+            Check(duplicateName.StatusCode == 400, "Duplicate artifact name in the same museum must be rejected.");
+
+            var sameNameOtherMuseum = await artifactService.CreateAsync(new CreateArtifactRequestDto
+            {
+                MuseumId = museum.Id, Name = "First"
+            }, adminUser.Id);
+            Check(sameNameOtherMuseum.StatusCode == 201, "Same artifact name in a different museum should be allowed.");
+
             var invalidTopic = await artifactService.CreateAsync(new CreateArtifactRequestDto
             {
                 MuseumId = museum.Id, Name = "Invalid topic", TopicIds = [topic.Id]
@@ -133,17 +145,17 @@ internal static class DatabaseChecks
             await artifactService.SetActiveAsync(deleteId, true);
             Check((await artifactService.DeleteAsync(deleteId)).StatusCode == 409, "Restored artifact must survive deletion.");
             await artifactService.SetActiveAsync(deleteId, false);
-            async Task<string?> CreateConcurrentArtifact()
+            async Task<string?> CreateConcurrentArtifact(string name)
             {
                 await using var concurrentDb = Open();
                 var service = new ArtifactService(new ArtifactRepository(concurrentDb),
                     new ArtifactContentRepository(concurrentDb), new QrCodeService());
                 return (await service.CreateAsync(new CreateArtifactRequestDto
                 {
-                    MuseumId = codeMuseum.Id, Name = "Concurrent"
+                    MuseumId = codeMuseum.Id, Name = name
                 })).Data?.Code;
             }
-            var codes = await Task.WhenAll(CreateConcurrentArtifact(), CreateConcurrentArtifact());
+            var codes = await Task.WhenAll(CreateConcurrentArtifact("Concurrent A"), CreateConcurrentArtifact("Concurrent B"));
             Check(codes.Order().SequenceEqual(["HV002", "HV003"]),
                 "Concurrent creates must get distinct codes and count inactive artifacts.");
             Check((await artifactService.DeleteAsync(deleteId)).StatusCode == 200 && !await db.Artifacts.AnyAsync(a => a.Id == deleteId),

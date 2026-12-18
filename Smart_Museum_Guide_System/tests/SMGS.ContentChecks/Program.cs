@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using SMGS.API.Controllers;
+using SMGS.Application.DTOs.Artifact.Request;
 using SMGS.Application.DTOs.ArtifactContent.Request;
 using SMGS.Application.Interfaces;
 using SMGS.Application.Services;
@@ -181,6 +182,14 @@ try { ArtifactAssetStore.Validate3DModel(Encoding.UTF8.GetBytes("{}"), "invalid.
 
 await ScopeChecks.RunAsync();
 ContentErrorChecks.Run();
+
+// Duplicate artifact name per museum guard
+var artifactSvc = new ArtifactService(artifacts, repository, new QrCodeService());
+var dupCreate = await artifactSvc.CreateAsync(new CreateArtifactRequestDto { MuseumId = 1, Name = "  artifact  " });
+Check(dupCreate.StatusCode == 400 && dupCreate.Message.Contains("tồn tại", StringComparison.OrdinalIgnoreCase), "Duplicate artifact name on create must return 400.");
+var dupUpdate = await artifactSvc.UpdateAsync(1, new UpdateArtifactRequestDto { Name = "Existing Other" });
+Check(dupUpdate.StatusCode == 400 && dupUpdate.Message.Contains("tồn tại", StringComparison.OrdinalIgnoreCase), "Duplicate artifact name on update must return 400.");
+
 if (args.Contains("--database")) await DatabaseChecks.RunAsync();
 Console.WriteLine("PASS: authorization, CD-01/CD-02/CD-03/CD-06/CD-07 endpoints, manual narration & versioning, media/3D validation, review guards, audit mapping, conflicts and pagination.");
 
@@ -221,7 +230,11 @@ sealed class Artifacts : IArtifactRepository
     public Artifact Item { get; } = new() { Id = 1, MuseumId = 1, Name = "Artifact" };
     public Task<Artifact?> GetByIdAsync(int id) => Task.FromResult(id == 1 ? Item : null);
     public Task<(IList<Artifact> Items, int TotalCount)> GetPagedAsync(int? museum, int? gallery, string? keyword, bool? active, int page, int size) => throw new NotSupportedException();
-    public Task<bool> ExistsByQrCodeAsync(string qr, int? excludeId = null) => throw new NotSupportedException();
+    public Task<bool> ExistsByQrCodeAsync(string qr, int? excludeId = null) => Task.FromResult(false);
+    public Task<bool> ExistsByNameAsync(int museumId, string name, int? excludeId = null) => Task.FromResult(
+        museumId == 1 && (
+            (excludeId != 1 && string.Equals(name.Trim(), Item.Name, StringComparison.OrdinalIgnoreCase)) ||
+            string.Equals(name.Trim(), "Existing Other", StringComparison.OrdinalIgnoreCase)));
     public Task<(Artifact? Created, string? Error)> CreateAsync(Artifact artifact, IReadOnlyCollection<int> topicIds) => throw new NotSupportedException();
     public Task<bool> UpdateAsync(Artifact artifact, bool checkCode = false) => throw new NotSupportedException();
     public Task<ArtifactDeletionResult> DeleteHiddenAsync(int id) => throw new NotSupportedException();

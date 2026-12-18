@@ -61,6 +61,12 @@ public class ArtifactService(
 
     public async Task<ResponseDto<ArtifactResponseDto>> CreateAsync(CreateArtifactRequestDto dto, Guid? createdBy = null)
     {
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            return ResponseDto<ArtifactResponseDto>.Fail("Tên hiện vật không được để trống.", 400);
+
+        if (await artifactRepo.ExistsByNameAsync(dto.MuseumId, dto.Name))
+            return ResponseDto<ArtifactResponseDto>.Fail("Tên hiện vật đã tồn tại trong bảo tàng này.", 400);
+
         var qrCode = dto.QrCode?.Trim();
         if (string.IsNullOrWhiteSpace(qrCode))
         {
@@ -102,6 +108,13 @@ public class ArtifactService(
         if (artifact is null)
             return ResponseDto<ArtifactResponseDto>.Fail("Không tìm thấy hiện vật.", 404);
 
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            return ResponseDto<ArtifactResponseDto>.Fail("Tên hiện vật không được để trống.", 400);
+
+        var trimmedName = dto.Name.Trim();
+        if (await artifactRepo.ExistsByNameAsync(artifact.MuseumId, trimmedName, excludeId: id))
+            return ResponseDto<ArtifactResponseDto>.Fail("Tên hiện vật đã tồn tại trong bảo tàng này.", 400);
+
         if (!string.IsNullOrWhiteSpace(dto.QrCode))
         {
             var qr = dto.QrCode.Trim();
@@ -120,7 +133,11 @@ public class ArtifactService(
         artifact.AccessLevel = dto.AccessLevel;
 
         if (!await artifactRepo.UpdateAsync(artifact, checkCode: true))
+        {
+            if (await artifactRepo.ExistsByNameAsync(artifact.MuseumId, artifact.Name, excludeId: id))
+                return ResponseDto<ArtifactResponseDto>.Fail("Tên hiện vật đã tồn tại trong bảo tàng này.", 400);
             return ResponseDto<ArtifactResponseDto>.Fail("Mã hiện vật đã tồn tại trong bảo tàng này.", 400);
+        }
 
         return ResponseDto<ArtifactResponseDto>.Success(MapToDto(artifact), "Cập nhật hiện vật thành công.");
     }

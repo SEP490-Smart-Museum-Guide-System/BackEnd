@@ -155,7 +155,7 @@ class SpeechSourceFixture : IStaffAiSource {
         if (artifactId != 17) throw new SMGS.Application.DTOs.Experience.ExperienceException("Ngoài phạm vi.", 403);
         return Task.FromResult(new StaffAiSource(17, "Hiện vật", null, null, ""));
     }
-}
+} 
 class SpeechFixture : IArtifactSpeech {
     public string? Text; public int Calls;
     public Task<SpeechAudio> GenerateAsync(string text, CancellationToken cancellationToken = default, string languageCode = "vi") {
