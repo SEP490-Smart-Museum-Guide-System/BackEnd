@@ -1,6 +1,9 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using SMGS.Application.DTOs.IndoorMap;
+using SMGS.Application.Services;
 using SMGS.Domain.Entities;
 using SMGS.Domain.Interfaces;
 using SMGS.Infrastructure.Data;
@@ -64,6 +67,112 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
             .ToListAsync();
 
         return (items, totalCount);
+    }
+
+    public async Task<Dictionary<int, ArtifactIndoorPlacement>> GetIndoorPlacementsAsync(IReadOnlyCollection<int> artifactIds)
+    {
+        if (artifactIds.Count == 0)
+            return [];
+
+        var ids = artifactIds.Distinct().ToArray();
+        var rows = await (
+            from marker in db.MapMarkers.AsNoTracking()
+            join map in db.IndoorMaps.AsNoTracking() on marker.IndoorMapId equals map.Id
+            join floor in db.Floors.AsNoTracking() on map.FloorId equals (int?)floor.Id into floorGroup
+            from floor in floorGroup.DefaultIfEmpty()
+            where marker.ArtifactId != null && ids.Contains(marker.ArtifactId.Value)
+            select new
+            {
+                ArtifactId = marker.ArtifactId!.Value,
+                marker.X,
+                marker.Y,
+                marker.GalleryId,
+                marker.IsActive,
+                MapId = map.Id,
+                MapName = map.Name,
+                MapNameEn = map.NameEn,
+                map.PublishedAt,
+                map.RoomZonesJson,
+                FloorName = floor == null ? null : floor.Name,
+                FloorNameEn = floor == null ? null : floor.NameEn,
+                FloorLevelNo = floor == null ? (int?)null : floor.LevelNo
+            }).ToListAsync();
+
+        if (rows.Count == 0)
+            return [];
+
+        var bestByArtifact = rows
+            .GroupBy(r => r.ArtifactId)
+            .Select(g => g
+                .OrderByDescending(r => r.IsActive)
+                .ThenByDescending(r => r.PublishedAt.HasValue)
+                .ThenBy(r => r.MapId)
+                .First())
+            .ToList();
+
+        var zonesByMap = new Dictionary<int, List<RoomZone>>();
+        var resolvedGalleryIds = new HashSet<int>();
+        var matchedZonesByArtifact = new Dictionary<int, RoomZone?>();
+
+        foreach (var row in bestByArtifact)
+        {
+            if (!zonesByMap.TryGetValue(row.MapId, out var zones))
+            {
+                zones = [];
+                if (!string.IsNullOrWhiteSpace(row.RoomZonesJson))
+                {
+                    try
+                    {
+                        zones = JsonSerializer.Deserialize<List<RoomZone>>(row.RoomZonesJson) ?? [];
+                    }
+                    catch (JsonException)
+                    {
+                        zones = [];
+                    }
+                }
+                zonesByMap[row.MapId] = zones;
+            }
+
+            var matchedZone = zones.FirstOrDefault(z =>
+                z?.Points is { Count: >= 3 } && RoomBoundaries.Contains(z, new ZonePoint(row.X, row.Y)));
+            matchedZonesByArtifact[row.ArtifactId] = matchedZone;
+
+            var galleryId = row.GalleryId ?? matchedZone?.GalleryId;
+            if (galleryId.HasValue)
+                resolvedGalleryIds.Add(galleryId.Value);
+        }
+
+        var galleriesById = resolvedGalleryIds.Count > 0
+            ? await db.Galleries.AsNoTracking()
+                .Include(g => g.Floor)
+                .Where(g => resolvedGalleryIds.Contains(g.Id))
+                .ToDictionaryAsync(g => g.Id)
+            : new Dictionary<int, Gallery>();
+
+        var result = new Dictionary<int, ArtifactIndoorPlacement>(bestByArtifact.Count);
+        foreach (var row in bestByArtifact)
+        {
+            matchedZonesByArtifact.TryGetValue(row.ArtifactId, out var zone);
+            var galleryId = row.GalleryId ?? zone?.GalleryId;
+            Gallery? gallery = null;
+            if (galleryId.HasValue)
+                galleriesById.TryGetValue(galleryId.Value, out gallery);
+
+            result[row.ArtifactId] = new ArtifactIndoorPlacement(
+                row.ArtifactId,
+                row.MapId,
+                row.MapName,
+                row.MapNameEn,
+                row.PublishedAt.HasValue,
+                row.FloorName ?? gallery?.Floor?.Name,
+                row.FloorNameEn ?? gallery?.Floor?.NameEn,
+                row.FloorLevelNo ?? gallery?.Floor?.LevelNo,
+                galleryId,
+                gallery?.Name ?? zone?.GalleryName,
+                gallery?.NameEn);
+        }
+
+        return result;
     }
 
     public async Task<bool> ExistsByQrCodeAsync(string qrCode, int? excludeId = null)

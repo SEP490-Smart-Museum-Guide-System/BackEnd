@@ -22,8 +22,13 @@ public class ArtifactService(
         if (pageSize > 100) pageSize = 100;
 
         var (items, totalCount) = await artifactRepo.GetPagedAsync(museumId, galleryId, topicId, keyword, isActive, page, pageSize);
+        var placements = await artifactRepo.GetIndoorPlacementsAsync(items.Select(i => i.Id).ToArray());
 
-        var mappedItems = items.Select(item => MapToDto(item, languageCode)).ToList();
+        var mappedItems = items.Select(item =>
+        {
+            placements.TryGetValue(item.Id, out var placement);
+            return MapToDto(item, languageCode, placement);
+        }).ToList();
         for (var i = 0; i < items.Count; i++)
             await ApplyEntitlementAsync(items[i], mappedItems[i], userId, bypassEntitlement);
 
@@ -44,7 +49,9 @@ public class ArtifactService(
         if (artifact is null)
             return ResponseDto<ArtifactResponseDto>.Fail("Không tìm thấy hiện vật.", 404);
 
-        var mapped = MapToDto(artifact, languageCode);
+        var placements = await artifactRepo.GetIndoorPlacementsAsync([artifact.Id]);
+        placements.TryGetValue(artifact.Id, out var placement);
+        var mapped = MapToDto(artifact, languageCode, placement);
         await ApplyEntitlementAsync(artifact, mapped, userId, bypassEntitlement);
         return ResponseDto<ArtifactResponseDto>.Success(mapped);
     }
@@ -139,7 +146,9 @@ public class ArtifactService(
             return ResponseDto<ArtifactResponseDto>.Fail("Mã hiện vật đã tồn tại trong bảo tàng này.", 400);
         }
 
-        return ResponseDto<ArtifactResponseDto>.Success(MapToDto(artifact), "Cập nhật hiện vật thành công.");
+        var placements = await artifactRepo.GetIndoorPlacementsAsync([artifact.Id]);
+        placements.TryGetValue(artifact.Id, out var placement);
+        return ResponseDto<ArtifactResponseDto>.Success(MapToDto(artifact, placement: placement), "Cập nhật hiện vật thành công.");
     }
 
     public async Task<ResponseDto<object>> DeleteAsync(int id) =>
@@ -286,34 +295,57 @@ public class ArtifactService(
                 CreatedAt = m.CreatedAt
             }).ToList() ?? [];
 
-    private static ArtifactResponseDto MapToDto(Artifact artifact, string languageCode = "vi") => new()
+    private static string? FormatFloorLabel(string? name, string? nameEn, int? levelNo, bool isEnglish)
     {
-        Id = artifact.Id,
-        MuseumId = artifact.MuseumId,
-        GalleryId = artifact.GalleryId,
-        GalleryName = languageCode.Equals("en", StringComparison.OrdinalIgnoreCase)
+        var localized = isEnglish ? nameEn ?? name : name;
+        if (!string.IsNullOrWhiteSpace(localized))
+            return localized;
+        return levelNo.HasValue ? (isEnglish ? $"Floor {levelNo.Value}" : $"Tầng {levelNo.Value}") : null;
+    }
+
+    private static ArtifactResponseDto MapToDto(Artifact artifact, string languageCode = "vi", ArtifactIndoorPlacement? placement = null)
+    {
+        var isEnglish = languageCode.Equals("en", StringComparison.OrdinalIgnoreCase);
+        var directGalleryName = isEnglish
             ? artifact.Gallery?.NameEn ?? artifact.Gallery?.Name
-            : artifact.Gallery?.Name,
-        FloorName = languageCode.Equals("en", StringComparison.OrdinalIgnoreCase)
-            ? artifact.Gallery?.Floor?.NameEn ?? artifact.Gallery?.Floor?.Name
-            : artifact.Gallery?.Floor?.Name,
-        Code = artifact.Code,
-        Name = LocalizedArtifactName(artifact, languageCode),
-        LanguageCode = LocalizedArtifactCode(artifact, languageCode),
-        QrCode = artifact.QrCode,
-        MapNodeId = artifact.MapNodeId,
-        MapX = artifact.MapX,
-        MapY = artifact.MapY,
-        MapIcon = artifact.MapIcon,
-        AccessLevel = artifact.AccessLevel,
-        IsActive = artifact.IsActive,
-        UnavailableReason = artifact.UnavailableReason,
-        ExpectedReturnAt = artifact.ExpectedReturnAt,
-        CreatedAt = artifact.CreatedAt,
-        Topics = MapTopics(artifact),
-        Model3D = artifact.Model3D is not null ? Map3D(artifact.Model3D) : null,
-        Media = MapMediaList(artifact)
-    };
+            : artifact.Gallery?.Name;
+        var placementGalleryName = placement is null
+            ? null
+            : (isEnglish ? placement.RoomGalleryNameEn ?? placement.RoomGalleryName : placement.RoomGalleryName);
+        var directFloorName = FormatFloorLabel(artifact.Gallery?.Floor?.Name, artifact.Gallery?.Floor?.NameEn, artifact.Gallery?.Floor?.LevelNo, isEnglish);
+        var placementFloorName = placement is null
+            ? null
+            : FormatFloorLabel(placement.FloorName, placement.FloorNameEn, placement.FloorLevelNo, isEnglish);
+        var indoorMapName = placement is null
+            ? null
+            : (isEnglish ? placement.MapNameEn ?? placement.MapName : placement.MapName);
+
+        return new()
+        {
+            Id = artifact.Id,
+            MuseumId = artifact.MuseumId,
+            GalleryId = artifact.GalleryId,
+            GalleryName = !string.IsNullOrWhiteSpace(directGalleryName) ? directGalleryName : placementGalleryName,
+            FloorName = !string.IsNullOrWhiteSpace(directFloorName) ? directFloorName : placementFloorName,
+            IndoorMapName = indoorMapName,
+            Code = artifact.Code,
+            Name = LocalizedArtifactName(artifact, languageCode),
+            LanguageCode = LocalizedArtifactCode(artifact, languageCode),
+            QrCode = artifact.QrCode,
+            MapNodeId = artifact.MapNodeId,
+            MapX = artifact.MapX,
+            MapY = artifact.MapY,
+            MapIcon = artifact.MapIcon,
+            AccessLevel = artifact.AccessLevel,
+            IsActive = artifact.IsActive,
+            UnavailableReason = artifact.UnavailableReason,
+            ExpectedReturnAt = artifact.ExpectedReturnAt,
+            CreatedAt = artifact.CreatedAt,
+            Topics = MapTopics(artifact),
+            Model3D = artifact.Model3D is not null ? Map3D(artifact.Model3D) : null,
+            Media = MapMediaList(artifact)
+        };
+    }
 
     private static string LocalizedArtifactName(Artifact artifact, string languageCode) =>
         languageCode.Equals("en", StringComparison.OrdinalIgnoreCase)
