@@ -291,6 +291,12 @@ public class ArtifactService(
         Id = artifact.Id,
         MuseumId = artifact.MuseumId,
         GalleryId = artifact.GalleryId,
+        GalleryName = languageCode.Equals("en", StringComparison.OrdinalIgnoreCase)
+            ? artifact.Gallery?.NameEn ?? artifact.Gallery?.Name
+            : artifact.Gallery?.Name,
+        FloorName = languageCode.Equals("en", StringComparison.OrdinalIgnoreCase)
+            ? artifact.Gallery?.Floor?.NameEn ?? artifact.Gallery?.Floor?.Name
+            : artifact.Gallery?.Floor?.Name,
         Code = artifact.Code,
         Name = LocalizedArtifactName(artifact, languageCode),
         LanguageCode = LocalizedArtifactCode(artifact, languageCode),

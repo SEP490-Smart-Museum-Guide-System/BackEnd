@@ -7,6 +7,8 @@ public class ArtifactResponseDto
     public int Id { get; set; }
     public int MuseumId { get; set; }
     public int? GalleryId { get; set; }
+    public string? GalleryName { get; set; }
+    public string? FloorName { get; set; }
     public string? Code { get; set; }
     public string LanguageCode { get; set; } = "vi";
     public string Name { get; set; } = string.Empty;

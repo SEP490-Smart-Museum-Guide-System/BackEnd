@@ -11,7 +11,7 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
 {
     private IQueryable<Artifact> DetailedQuery => db.Artifacts
         .Include(a => a.Museum)
-        .Include(a => a.Gallery)
+        .Include(a => a.Gallery).ThenInclude(g => g!.Floor)
         .Include(a => a.Model3D)
         .Include(a => a.Translations)
         .Include(a => a.Museum).ThenInclude(m => m!.Translations)
@@ -124,13 +124,17 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
         if (await ExistsByNameAsync(artifact.MuseumId, artifact.Name))
             return (null, "Tên hiện vật đã tồn tại trong bảo tàng này.");
 
-        if (artifact.GalleryId is int galleryId &&
-            !await (from gallery in db.Galleries
-                    join floor in db.Floors on gallery.FloorId equals floor.Id
+        if (artifact.GalleryId is int galleryId)
+        {
+            var gallery = await (from g in db.Galleries.Include(x => x.Floor)
+                    join floor in db.Floors on g.FloorId equals floor.Id
                     join building in db.Buildings on floor.BuildingId equals building.Id
-                    where gallery.Id == galleryId && building.MuseumId == artifact.MuseumId
-                    select gallery.Id).AnyAsync())
-            return (null, "Phòng trưng bày không thuộc bảo tàng của hiện vật.");
+                    where g.Id == galleryId && building.MuseumId == artifact.MuseumId
+                    select g).FirstOrDefaultAsync();
+            if (gallery is null)
+                return (null, "Phòng trưng bày không thuộc bảo tàng của hiện vật.");
+            artifact.Gallery = gallery;
+        }
 
         var ids = topicIds.Distinct().ToArray();
         if (ids.Length > 0)
@@ -188,6 +192,12 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
         if (db.Entry(artifact).State == EntityState.Detached)
             db.Artifacts.Update(artifact);
         await db.SaveChangesAsync();
+        if (artifact.GalleryId != artifact.Gallery?.Id)
+        {
+            artifact.Gallery = artifact.GalleryId is int updatedGalleryId
+                ? await db.Galleries.AsNoTracking().Include(g => g.Floor).FirstOrDefaultAsync(g => g.Id == updatedGalleryId)
+                : null;
+        }
         if (transaction is not null)
             await transaction.CommitAsync();
         return true;
