@@ -225,10 +225,18 @@ public class StaffAiDraftJobService(
                         var remaining = request.Count - drafts.Count;
                         var batchCount = NextValidQuizCount(remaining);
                         StaffAiSourceQuestion[]? sourceBatch = null;
-                        if (code == "en" && state.ViQuizSources.Count > drafts.Count)
+                        if (code == "en" && state.ViQuizSources.Count > 0)
                         {
-                            var slice = state.ViQuizSources.Skip(drafts.Count).Take(batchCount).ToArray();
-                            if (slice.Length > 0) sourceBatch = slice;
+                            var usedEnQuotes = new HashSet<string>(
+                                state.EvidenceByLanguage.GetValueOrDefault("en", [])
+                                    .Where(q => !string.IsNullOrWhiteSpace(q))
+                                    .Select(q => q.Trim()),
+                                StringComparer.OrdinalIgnoreCase);
+                            var untranslated = state.ViQuizSources
+                                .Where(q => string.IsNullOrWhiteSpace(q.EvidenceQuote) || !usedEnQuotes.Contains(q.EvidenceQuote.Trim()))
+                                .Take(batchCount)
+                                .ToArray();
+                            if (untranslated.Length > 0) sourceBatch = untranslated;
                         }
 
                         var progressMsg = sourceBatch is { Length: > 0 }
@@ -283,7 +291,7 @@ public class StaffAiDraftJobService(
                         await UpdateJobAsync(db, jobId, "running", 3,
                             $"Đã nhận {drafts.Count}/{request.Count} câu {label}…", "", state, null, token);
 
-                        if (received.Count < batchCount) break;
+                        if (received.Count < batchCount && !(code == "en" && drafts.Count < request.Count)) break;
                     }
 
                     if (drafts.Count < request.Count && !failures.Any(f => f.StartsWith(shortLabel + ":")))
