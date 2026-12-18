@@ -31,10 +31,10 @@ public class LocalStaffAiModel(HttpClient http, IOptionsMonitor<GuideModelOption
         try
         {
             using var response = await http.SendAsync(request, cancellationToken);
-            if ((int)response.StatusCode == 422 && data.SourceQuestions is { Length: > 0 })
+            if ((int)response.StatusCode == 422 && (data.SourceQuestions is { Length: > 0 } || !string.IsNullOrWhiteSpace(data.SourceTitle) || !string.IsNullOrWhiteSpace(data.SourceNarration)))
             {
-                // Backward-compatible fallback if the remote Space has not been redeployed with sourceQuestions yet.
-                return await SendWithFallbackAsync(uri, path, serviceKey, data with { SourceQuestions = null }, cancellationToken);
+                // Backward-compatible fallback if the remote Space has not been redeployed with sourceQuestions/sourceNarration yet.
+                return await SendWithFallbackAsync(uri, path, serviceKey, data with { SourceQuestions = null, SourceTitle = null, SourceNarration = null }, cancellationToken);
             }
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {

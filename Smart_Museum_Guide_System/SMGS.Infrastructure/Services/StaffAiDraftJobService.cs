@@ -50,7 +50,9 @@ public class StaffAiDraftJobService(
             || request.Tone is not ("vivid" or "inspiring" or "academic")
             || request.Difficulty is not ("easy" or "medium" or "hard")
             || (request.Mode == "quiz" && request.Count is not (1 or 3 or 5))
-            || request.SourceText is null || request.SourceText.Length > 6000)
+            || request.SourceText is null || request.SourceText.Length > 6000
+            || (request.SourceTitle is not null && request.SourceTitle.Length > 200)
+            || (request.SourceNarration is not null && request.SourceNarration.Length > 3500))
             return ResponseDto<StaffAiDraftJobDto>.Fail("Cấu hình tác vụ AI không hợp lệ.", 400);
 
         using var scope = scopeFactory.CreateScope();
@@ -292,8 +294,18 @@ public class StaffAiDraftJobService(
                     if (!string.IsNullOrWhiteSpace(state.Outputs.GetValueOrDefault(code)) && !request.Force)
                         continue;
 
-                    await UpdateJobAsync(db, jobId, "running", 3,
-                        $"{(resume ? "Đang tạo tiếp" : "Đang soạn")} bản {label}…", "", state, null, token);
+                    var viNarration = code == "en"
+                        ? (state.Outputs.GetValueOrDefault("vi")?.Trim() is { Length: > 0 } generatedVi ? generatedVi : request.SourceNarration?.Trim())
+                        : null;
+                    var viTitle = code == "en"
+                        ? (state.Titles.GetValueOrDefault("vi")?.Trim() is { Length: > 0 } generatedViTitle ? generatedViTitle : request.SourceTitle?.Trim())
+                        : null;
+                    var hasViSourceNarration = !string.IsNullOrWhiteSpace(viNarration) && viNarration.Length <= 3500;
+                    var narrationProgress = code == "en" && hasViSourceNarration
+                        ? "Đang dịch sang tiếng Anh từ bản tiếng Việt…"
+                        : $"{(resume ? "Đang tạo tiếp" : "Đang soạn")} bản {label}…";
+
+                    await UpdateJobAsync(db, jobId, "running", 3, narrationProgress, "", state, null, token);
 
                     var aiRequest = new StaffAiRequest
                     {
@@ -305,6 +317,8 @@ public class StaffAiDraftJobService(
                         Difficulty = request.Difficulty,
                         Count = 1,
                         ExcludeQuestions = [],
+                        SourceTitle = hasViSourceNarration && !string.IsNullOrWhiteSpace(viTitle) && viTitle.Length <= 200 ? viTitle : null,
+                        SourceNarration = hasViSourceNarration ? viNarration : null,
                     };
 
                     var response = await CallWithRetryAsync(staffAi, db, jobId, artifactId, user, admin, aiRequest, label, state, token);

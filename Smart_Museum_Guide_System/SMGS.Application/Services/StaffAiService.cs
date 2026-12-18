@@ -18,23 +18,33 @@ public class StaffAiService(IStaffAiSource source, IStaffAiModel model, IAiMonit
             || r.Difficulty is not ("easy" or "medium" or "hard") || r.ExcludeQuestions is null || r.ExcludeQuestions.Length > 5
             || (r.Mode == "quiz" ? r.Count is not (1 or 3 or 5) : r.Count != 1)
             || r.ExcludeQuestions.Any(q => string.IsNullOrWhiteSpace(q) || q.Length > 1000)
+            || (r.SourceTitle is not null && r.SourceTitle.Length > 200)
+            || (r.SourceNarration is not null && r.SourceNarration.Length > 3500)
             || !AreSourceQuestionsValid(r.SourceQuestions))
             return ResponseDto<StaffAiResult>.Fail("Cấu hình tạo bản nháp không hợp lệ.");
         var sourceQuestions = r.Mode == "quiz" && r.LanguageCode == "en" && r.SourceQuestions is { Length: > 0 }
             ? r.SourceQuestions
+            : null;
+        var sourceTitle = r.Mode == "narration" && r.LanguageCode == "en" && !string.IsNullOrWhiteSpace(r.SourceTitle)
+            ? r.SourceTitle.Trim()
+            : null;
+        var sourceNarration = r.Mode == "narration" && r.LanguageCode == "en" && !string.IsNullOrWhiteSpace(r.SourceNarration)
+            ? r.SourceNarration.Trim()
             : null;
         cancellationToken.ThrowIfCancellationRequested();
         // Access is checked before reading any unpublished/private source or contacting the model.
         var saved = await source.GetAsync(artifactId, user, admin, cancellationToken);
         if (saved.ArtifactId != artifactId) return ResponseDto<StaffAiResult>.Fail("Không tìm thấy hiện vật.", 404);
         var text = string.Join("\n\n", new[] { saved.Text, r.SourceText.Trim() }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (text.Length < 20 && !string.IsNullOrWhiteSpace(sourceNarration))
+            text = sourceNarration;
         if (text.Length < 20) return ResponseDto<StaffAiResult>.Fail("Cần nội dung đã xuất bản hoặc tư liệu nguồn ít nhất 20 ký tự. Ảnh và tên hiện vật chưa đủ để viết lịch sử.", 422);
         if (text.Length > 12000) return ResponseDto<StaffAiResult>.Fail("Tổng tư liệu đã xuất bản và tư liệu bổ sung vượt 12.000 ký tự. Hãy rút gọn phần tư liệu bổ sung hoặc cập nhật bản đã xuất bản.", 422);
         var used = saved with { Text = text };
         var sw = Stopwatch.StartNew();
         try
         {
-            var draft = await model.GenerateAsync(new(artifactId, saved.ArtifactName, text, r.Mode, r.Audience, r.Tone, r.Difficulty, r.ExcludeQuestions, r.LanguageCode, r.Count, sourceQuestions), cancellationToken);
+            var draft = await model.GenerateAsync(new(artifactId, saved.ArtifactName, text, r.Mode, r.Audience, r.Tone, r.Difficulty, r.ExcludeQuestions, r.LanguageCode, r.Count, sourceQuestions, sourceTitle, sourceNarration), cancellationToken);
             ValidateDraft(draft, r.Mode, r.Count);
             if (monitoring is not null)
                 await monitoring.RecordEventAsync(new RecordAiEventRequest(

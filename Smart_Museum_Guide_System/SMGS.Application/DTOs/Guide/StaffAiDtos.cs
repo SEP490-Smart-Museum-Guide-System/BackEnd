@@ -22,6 +22,8 @@ public class StaffAiRequest
     public int Count { get; set; } = 1;
     [MaxLength(5)] public string[] ExcludeQuestions { get; set; } = [];
     [MaxLength(5)] public StaffAiSourceQuestion[]? SourceQuestions { get; set; }
+    [StringLength(200)] public string? SourceTitle { get; set; }
+    [StringLength(3500)] public string? SourceNarration { get; set; }
 }
 
 public record StaffAiSource(int ArtifactId, string ArtifactName, int? ContentVersionId, int? VersionNo, string Text);
@@ -38,7 +40,11 @@ public record StaffAiModelRequest(
     string LanguageCode = "vi",
     int Count = 1,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    StaffAiSourceQuestion[]? SourceQuestions = null);
+    StaffAiSourceQuestion[]? SourceQuestions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? SourceTitle = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? SourceNarration = null);
 
 public class StartStaffAiDraftJobRequest
 {
@@ -49,6 +55,8 @@ public class StartStaffAiDraftJobRequest
     [RegularExpression("^(children|general|scholar)$")] public string Audience { get; set; } = "general";
     [RegularExpression("^(vivid|inspiring|academic)$")] public string Tone { get; set; } = "vivid";
     [StringLength(6000)] public string SourceText { get; set; } = "";
+    [StringLength(200)] public string? SourceTitle { get; set; }
+    [StringLength(3500)] public string? SourceNarration { get; set; }
     public Guid? ResumeJobId { get; set; }
     public string[]? RequestedLanguages { get; set; }
     public bool Force { get; set; } = false;
