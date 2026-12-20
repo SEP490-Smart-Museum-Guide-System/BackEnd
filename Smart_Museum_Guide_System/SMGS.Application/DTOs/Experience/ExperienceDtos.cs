@@ -123,7 +123,12 @@ public record SavedRouteDto(
     int AvailableMinutes,
     double Score,
     string Explanation,
-    DateTime SavedAt);
+    DateTime SavedAt)
+{
+    public string? VersionStatus { get; init; }
+    public string? TourOperationalStatus { get; init; }
+    public int UnavailableStopCount { get; init; }
+}
 public record ScanQrRequest([Required, StringLength(200)] string QrCode, int? VisitId, Guid RequestId, string? Method = null);
 public record EarnedBadge(int Id, string Name);
 public record ScanResult(long RecognitionId, int ArtifactId, int? VisitId, DateTime RecognizedAt)
@@ -143,6 +148,7 @@ public record ProgressStop(
 public record VisitProgress(int VisitId, int? TourId, string Status, IReadOnlyList<ProgressStop> Stops, int? NextArtifactId, int? TourVersionId = null, int? TourVersionNo = null)
 {
     public Guid? PersonalizedTourId { get; init; }
+    public string? TourTitle { get; init; }
     public string? CompletionType { get; init; }
     public string? EndReason { get; init; }
     public int UnavailableStopCount { get; init; }

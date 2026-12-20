@@ -306,16 +306,22 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
     {
         var visit = await ExperienceAccess.Visit(db, visitId, user);
         var visited = await db.Set<VisitItem>().Where(x => x.VisitId == visitId).ToListAsync();
+        var english = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en";
         List<ProgressStop> stops;
         int? versionNo = null;
+        string? tourTitle = null;
 
         if (visit.TourVersionId is int vid)
         {
-            versionNo = await db.Set<TourVersion>()
+            var pinnedVersion = await db.Set<TourVersion>()
                 .AsNoTracking()
                 .Where(v => v.Id == vid)
-                .Select(v => (int?)v.VersionNo)
+                .Select(v => new { v.VersionNo, v.Title, v.TitleEn })
                 .SingleOrDefaultAsync();
+            versionNo = pinnedVersion?.VersionNo;
+            tourTitle = pinnedVersion is null
+                ? null
+                : (english && !string.IsNullOrWhiteSpace(pinnedVersion.TitleEn) ? pinnedVersion.TitleEn : pinnedVersion.Title);
 
             var items = await db.Set<TourVersionItem>()
                 .AsNoTracking()
@@ -332,6 +338,12 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
         }
         else if (visit.TourId is int tid)
         {
+            tourTitle = await db.Set<Tour>()
+                .AsNoTracking()
+                .Where(t => t.Id == tid)
+                .Select(t => t.Title)
+                .SingleOrDefaultAsync();
+
             var items = await db.Set<TourItem>()
                 .AsNoTracking()
                 .Where(x => x.TourId == tid)
@@ -363,7 +375,6 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
         var visitedByArtifact = visited.ToDictionary(v => v.ArtifactId);
         var ids = stops.Select(s => s.ArtifactId).Distinct().ToArray();
         var historical = visit.Status != VisitStatus.InProgress;
-        var english = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en";
         var artifactMap = await db.Artifacts
             .IgnoreQueryFilters()
             .AsNoTracking()
@@ -449,6 +460,7 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
             versionNo)
         {
             PersonalizedTourId = visit.PersonalizedTourId,
+            TourTitle = tourTitle,
             CompletionType = visit.CompletionType,
             EndReason = visit.EndReason,
             UnavailableStopCount = unavailableCount
