@@ -180,10 +180,10 @@ public static class TourRecommender
         int availableMinutes)
     {
         var topicPart = requestedTopicCount == 0
-            ? "Phù hợp cho khách chưa chọn chủ đề cụ thể"
+            ? "Tuyến tham quan tiêu biểu phù hợp để khám phá tổng quan"
             : matchedTopicIds.Count > 0
-                ? $"Khớp {matchedTopicIds.Count}/{requestedTopicCount} chủ đề bạn quan tâm ({ string.Join(", ", matchedTopicIds.Select(id => candidate.TopicNames.TryGetValue(id, out var name) ? name : $"#{id}")) })"
-                : "Không khớp chủ đề đã chọn";
+                ? $"Khớp {matchedTopicIds.Count}/{requestedTopicCount} chủ đề bạn quan tâm ({string.Join(", ", matchedTopicIds.Select(id => candidate.TopicNames.TryGetValue(id, out var name) ? name : $"#{id}"))})"
+                : "Chưa khớp chủ đề đã chọn";
 
         var timePart = $"Thời lượng ước tính {candidate.EstimatedMinutes}/{availableMinutes} phút ({candidate.ArtifactIds.Count} điểm dừng)";
         return $"{topicPart}. {timePart}.";
