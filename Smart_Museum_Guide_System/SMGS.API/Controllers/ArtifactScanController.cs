@@ -200,7 +200,7 @@ public class ArtifactScanController(IAccountAdminService scopes, IArtifactAssetS
         IFormFile? metadata, IFormFile? referenceObj,
         [FromForm] string mode = "auto", CancellationToken ct = default,
         [FromForm] string quality = "balanced", [FromForm] string captureOrder = "unordered") => Authorized(artifactId, async () => {
-        if (quality is not ("balanced" or "detailed" or "preview") || captureOrder is not ("ordered" or "unordered"))
+        if (quality is not ("balanced" or "detailed" or "fast" or "preview") || captureOrder is not ("ordered" or "unordered"))
             throw new ScanError(422, "Chất lượng hoặc thứ tự ảnh không hợp lệ.");
         if (images.Count is < 5 or > 200) throw new ScanError(422, "Chọn 5–200 ảnh của cùng một hiện vật.");
         if (images.Sum(f => f.Length) + (metadata?.Length ?? 0) + (referenceObj?.Length ?? 0) > 500L * 1024 * 1024)
