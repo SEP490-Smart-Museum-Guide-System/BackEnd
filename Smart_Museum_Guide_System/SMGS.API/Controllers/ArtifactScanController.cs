@@ -242,7 +242,9 @@ public class ArtifactScanController(IAccountAdminService scopes, IArtifactAssetS
             throw new ScanError(409, "Model chưa sẵn sàng.");
         var response = await Send(HttpMethod.Get, $"/api/v1/scans/{jobId}/model", ct);
         Response.RegisterForDispose(response);
-        Response.Headers.CacheControl = "private, no-store";
+        if (response.Content.Headers.ContentLength is long contentLength && contentLength > 0)
+            Response.ContentLength = contentLength;
+        Response.Headers.CacheControl = "private, max-age=300";
         return File(await response.Content.ReadAsStreamAsync(ct), "model/gltf-binary");
     }, ct);
 
