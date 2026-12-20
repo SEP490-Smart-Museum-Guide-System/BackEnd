@@ -347,7 +347,154 @@ Check(
         "TC-028: Forgotten visit idle > 24h is automatically marked Abandoned");
 }
 
-Console.WriteLine("WF-02 unit & authorization checks passed (TC-014..TC-018, TC-024..TC-028).");
+// TC-041..TC-044 (Unit/InMemory): Kiểm chứng các edge cases WF-02 (AI impact exact ID, pinned TourTitle, SavedRoute status, Archived 404).
+{
+    var memOpts = new DbContextOptionsBuilder<ApplicationDbContext>()
+        .UseInMemoryDatabase("smgs_wf02_regression_" + Guid.NewGuid().ToString("N"))
+        .Options;
+    await using var memDb = new ApplicationDbContext(memOpts);
+    var nowUtc = new DateTime(2026, 12, 20, 6, 0, 0, DateTimeKind.Utc);
+    var testClock = new TestClock(new DateTimeOffset(nowUtc));
+    var expOpts = Options.Create(new ExperienceOptions { ScanPoints = 3, CorrectAnswerPoints = 5 });
+    var tourSvc = new TourService(memDb, testClock);
+    var progSvc = new VisitProgressService(memDb, testClock, new GamificationService(memDb, testClock, expOpts));
+
+    var staffId = Guid.NewGuid();
+    var visitorId = Guid.NewGuid();
+    var otherVisitorId = Guid.NewGuid();
+    memDb.Users.AddRange(
+        new ApplicationUser { Id = staffId, UserName = "staff", NormalizedEmail = "STAFF@TEST" },
+        new ApplicationUser { Id = visitorId, UserName = "v1", NormalizedEmail = "V1@TEST" },
+        new ApplicationUser { Id = otherVisitorId, UserName = "v2", NormalizedEmail = "V2@TEST" });
+
+    var m = new Museum { Id = 50, Name = "Bảo tàng Kiểm thử", IsActive = true };
+    memDb.Museums.Add(m);
+    memDb.StaffAssignments.Add(new StaffAssignment { MuseumId = 50, UserId = staffId });
+    memDb.Artifacts.AddRange(
+        new Artifact { Id = 1, MuseumId = 50, Name = "Trống đồng", QrCode = "QR-1", IsActive = true },
+        new Artifact { Id = 10, MuseumId = 50, Name = "Bình gốm", QrCode = "QR-10", IsActive = true },
+        new Artifact { Id = 11, MuseumId = 50, Name = "Tượng đá bảo trì", QrCode = "QR-11", IsActive = false, UnavailableReason = "Đang bảo trì" });
+
+    // Tour 1: v1 live (art10) + v2 future-scheduled (art1) -> GetArtifactImpactAsync(1) must include scheduled v2!
+    var tourScheduled = new Tour
+    {
+        Id = 501, MuseumId = 50, Title = "Tuyến Hẹn Giờ", Description = "Desc",
+        EstimatedMinutes = 30, Status = "published", OperationalStatus = TourOperationalStatuses.Active
+    };
+    var verLive = new TourVersion
+    {
+        Id = 5011, TourId = 501, VersionNo = 1, Title = "Tuyến Hẹn Giờ v1", Description = "v1",
+        EstimatedMinutes = 30, Status = TourVersionStatuses.Approved, PublicAt = nowUtc.AddDays(-1),
+        CreatedBy = staffId, CreatedAt = nowUtc.AddDays(-2),
+        Items = [new TourVersionItem { ArtifactId = 10, OrderNo = 1 }]
+    };
+    var verFuture = new TourVersion
+    {
+        Id = 5012, TourId = 501, VersionNo = 2, Title = "Tuyến Hẹn Giờ v2", Description = "v2",
+        EstimatedMinutes = 40, Status = TourVersionStatuses.Approved, PublicAt = nowUtc.AddDays(3),
+        CreatedBy = staffId, CreatedAt = nowUtc.AddHours(-1),
+        Items = [new TourVersionItem { ArtifactId = 1, OrderNo = 1 }]
+    };
+
+    // Tour 2: Paused with v1 Withdrawn (art1 + art11 inactive) & v2 Approved -> tests pinned title + SavedRoute status
+    var tourPinned = new Tour
+    {
+        Id = 502, MuseumId = 50, Title = "Tuyến Mới v2", Description = "Desc",
+        EstimatedMinutes = 35, Status = "published", OperationalStatus = TourOperationalStatuses.Paused
+    };
+    var verWithdrawnV1 = new TourVersion
+    {
+        Id = 5021, TourId = 502, VersionNo = 1, Title = "Hành trình Di sản v1", Description = "v1",
+        EstimatedMinutes = 30, Status = TourVersionStatuses.Withdrawn, WithdrawReason = "Thu hồi kiểm thử",
+        CreatedBy = staffId, CreatedAt = nowUtc.AddDays(-3),
+        Items = [new TourVersionItem { ArtifactId = 1, OrderNo = 1 }, new TourVersionItem { ArtifactId = 11, OrderNo = 2 }]
+    };
+    var verNewV2 = new TourVersion
+    {
+        Id = 5022, TourId = 502, VersionNo = 2, Title = "Tuyến Mới v2", Description = "v2",
+        EstimatedMinutes = 35, Status = TourVersionStatuses.Approved, PublicAt = nowUtc.AddHours(-2),
+        CreatedBy = staffId, CreatedAt = nowUtc.AddHours(-3),
+        Items = [new TourVersionItem { ArtifactId = 1, OrderNo = 1 }]
+    };
+
+    // Tour 3: Archived tour -> anonymous GetAsync must return 404
+    var tourArchived = new Tour
+    {
+        Id = 503, MuseumId = 50, Title = "Tuyến Đã Lưu Trữ", Description = "Desc",
+        EstimatedMinutes = 20, Status = "published", OperationalStatus = TourOperationalStatuses.Archived
+    };
+    var verArchived = new TourVersion
+    {
+        Id = 5031, TourId = 503, VersionNo = 1, Title = "Tuyến Đã Lưu Trữ v1", Description = "v1",
+        EstimatedMinutes = 20, Status = TourVersionStatuses.Approved, PublicAt = nowUtc.AddDays(-5),
+        CreatedBy = staffId, CreatedAt = nowUtc.AddDays(-6),
+        Items = [new TourVersionItem { ArtifactId = 1, OrderNo = 1 }]
+    };
+
+    memDb.AddRange(tourScheduled, verLive, verFuture, tourPinned, verWithdrawnV1, verNewV2, tourArchived, verArchived);
+
+    // Two AI personalized tours: one with stops [10, 11] (must NOT match artifactId=1!) and one with stop [1] (must match!)
+    var aiNoMatch = Guid.NewGuid();
+    var aiExactMatch = Guid.NewGuid();
+    memDb.AddRange(
+        new PersonalizedTour
+        {
+            Id = aiNoMatch, OwnerId = otherVisitorId, MuseumId = 50, CreatedAt = nowUtc.AddMinutes(-20),
+            SnapshotJson = "{\"stops\":[{\"artifactId\":10,\"orderNo\":1},{\"artifactId\":11,\"orderNo\":2}]}"
+        },
+        new PersonalizedTour
+        {
+            Id = aiExactMatch, OwnerId = visitorId, MuseumId = 50, CreatedAt = nowUtc.AddMinutes(-15),
+            SnapshotJson = "{\"stops\":[{\"artifactId\":1,\"orderNo\":1}]}"
+        });
+
+    memDb.Visits.AddRange(
+        new Visit { Id = 5001, VisitorId = otherVisitorId, MuseumId = 50, PersonalizedTourId = aiNoMatch, Status = VisitStatus.InProgress, StartedAt = nowUtc.AddMinutes(-10) },
+        new Visit { Id = 5002, VisitorId = visitorId, MuseumId = 50, PersonalizedTourId = aiExactMatch, Status = VisitStatus.InProgress, StartedAt = nowUtc.AddMinutes(-10) },
+        new Visit { Id = 5003, VisitorId = visitorId, MuseumId = 50, TourId = 502, TourVersionId = 5021, Status = VisitStatus.InProgress, StartedAt = nowUtc.AddMinutes(-5) });
+
+    var saved = new SavedRoute
+    {
+        Id = 5101, VisitorId = visitorId, MuseumId = 50, TourId = 502, TourVersionId = 5021,
+        TopicIdsJson = "[]", AvailableMinutes = 45, Score = 0.9, Explanation = "Test", SavedAt = nowUtc.AddHours(-1)
+    };
+    memDb.Add(saved);
+    await memDb.SaveChangesAsync();
+
+    // TC-041: Exact AI JSON stop matching + both live and future-scheduled version inclusion
+    var impact1 = await tourSvc.GetArtifactImpactAsync(1, staffId, false);
+    Check(impact1.AffectedTourCount == 2
+        && impact1.AffectedTours.Any(t => t.TourId == 501 && t.VersionNo == 2)
+        && impact1.AffectedTours.Any(t => t.TourId == 502 && t.VersionNo == 2),
+        $"TC-041: GetArtifactImpactAsync includes both future-scheduled (501 v2) and live (502 v2) approved versions (got {impact1.AffectedTourCount})");
+    Check(impact1.ActiveVisitCount == 2,
+        $"TC-041: GetArtifactImpactAsync matches exact artifactId=1 (1 AI visit + 1 pinned tour visit) without falsely matching artifactId=10/11 (got {impact1.ActiveVisitCount})");
+    var impact10 = await tourSvc.GetArtifactImpactAsync(10, staffId, false);
+    Check(impact10.AffectedTourCount == 1 && impact10.AffectedTours[0].TourId == 501 && impact10.AffectedTours[0].VersionNo == 1,
+        $"TC-041b: GetArtifactImpactAsync still detects currently live v1 (art10) even when future-scheduled v2 removed art10 (got {impact10.AffectedTourCount})");
+
+    // TC-042: VisitProgress returns exact pinned v1 TourTitle even after v1 withdrawn and v2 published
+    var pinnedProgress = await progSvc.GetProgressAsync(visitorId, 5003);
+    Check(pinnedProgress.TourVersionNo == 1 && pinnedProgress.TourTitle == "Hành trình Di sản v1",
+        $"TC-042: GetProgressAsync returns pinned version title 'Hành trình Di sản v1' (got '{pinnedProgress.TourTitle}', v{pinnedProgress.TourVersionNo})");
+
+    // TC-043: SavedRouteDto exposes VersionStatus, TourOperationalStatus, and UnavailableStopCount
+    var savedList = await tourSvc.ListSavedRoutesAsync(visitorId, 50);
+    Check(savedList.Count == 1
+        && savedList[0].VersionStatus == TourVersionStatuses.Withdrawn
+        && savedList[0].TourOperationalStatus == TourOperationalStatuses.Paused
+        && savedList[0].UnavailableStopCount == 1,
+        "TC-043: ListSavedRoutesAsync returns VersionStatus, TourOperationalStatus, and UnavailableStopCount");
+    var savedOne = await tourSvc.GetSavedRouteAsync(visitorId, 5101);
+    Check(savedOne.VersionStatus == TourVersionStatuses.Withdrawn && savedOne.UnavailableStopCount == 1,
+        "TC-043: GetSavedRouteAsync returns VersionStatus and UnavailableStopCount");
+
+    // TC-044: Anonymous GetAsync rejects Archived tour with 404
+    await Reject(() => tourSvc.GetAsync(503, null, false), 404,
+        "TC-044: Anonymous GetAsync returns 404 for Archived tour");
+}
+
+Console.WriteLine("WF-02 unit & authorization checks passed (TC-014..TC-018, TC-024..TC-028, TC-036, TC-041..TC-044).");
 
 if (!args.Contains("--database"))
 {

@@ -1196,14 +1196,20 @@ public class TourService(
         var affectedVersionIds = new HashSet<int>();
         foreach (var t in activeTours)
         {
-            var liveOrScheduled = t.Versions
-                .Where(v => v.Status == TourVersionStatuses.Approved && v.PublicAt != null)
+            var live = t.Versions
+                .Where(v => v.IsPublicAt(now))
                 .OrderByDescending(v => v.VersionNo)
                 .FirstOrDefault();
-            if (liveOrScheduled is not null && liveOrScheduled.Items.Any(i => i.ArtifactId == artifactId))
+            var matched = live is not null && live.Items.Any(i => i.ArtifactId == artifactId)
+                ? live
+                : t.Versions
+                    .Where(v => v.Status == TourVersionStatuses.Approved && v.PublicAt != null && v.PublicAt > now && v.Items.Any(i => i.ArtifactId == artifactId))
+                    .OrderByDescending(v => v.VersionNo)
+                    .FirstOrDefault();
+            if (matched is not null)
             {
-                affectedVersionIds.Add(liveOrScheduled.Id);
-                affectedTours.Add(new AffectedTourInfoDto(t.Id, liveOrScheduled.Title, liveOrScheduled.VersionNo, 0));
+                affectedVersionIds.Add(matched.Id);
+                affectedTours.Add(new AffectedTourInfoDto(t.Id, matched.Title, matched.VersionNo, 0));
             }
         }
 
@@ -1299,16 +1305,23 @@ public class TourService(
 
         var affectedNames = new List<string>();
         int? firstAffectedVersionId = null;
+        var notifyNow = UtcNow;
         foreach (var t in impactedTours)
         {
-            var liveOrScheduled = t.Versions
-                .Where(v => v.Status == TourVersionStatuses.Approved && v.PublicAt != null)
+            var live = t.Versions
+                .Where(v => v.IsPublicAt(notifyNow))
                 .OrderByDescending(v => v.VersionNo)
                 .FirstOrDefault();
-            if (liveOrScheduled is not null && liveOrScheduled.Items.Any(i => i.ArtifactId == artifactId))
+            var matched = live is not null && live.Items.Any(i => i.ArtifactId == artifactId)
+                ? live
+                : t.Versions
+                    .Where(v => v.Status == TourVersionStatuses.Approved && v.PublicAt != null && v.PublicAt > notifyNow && v.Items.Any(i => i.ArtifactId == artifactId))
+                    .OrderByDescending(v => v.VersionNo)
+                    .FirstOrDefault();
+            if (matched is not null)
             {
-                firstAffectedVersionId ??= liveOrScheduled.Id;
-                affectedNames.Add($"{liveOrScheduled.Title} (v{liveOrScheduled.VersionNo})");
+                firstAffectedVersionId ??= matched.Id;
+                affectedNames.Add($"{matched.Title} (v{matched.VersionNo})");
             }
         }
 
