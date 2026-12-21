@@ -51,6 +51,12 @@ try
         && await setup.Museums.AsNoTracking().AnyAsync(m => m.Id == preservedMuseum.Id), "incremental migration and repeat preserve pre-existing tour/museum rows");
     var visitor = Guid.NewGuid(); var other = Guid.NewGuid(); var staff = Guid.NewGuid(); var stranger = Guid.NewGuid();
     setup.Users.AddRange(new[] { visitor, other, staff, stranger }.Select(id => new ApplicationUser { Id = id, UserName = id.ToString() }));
+    var demoUser = setup.Users.Local.Single(u => u.Id == visitor);
+    demoUser.Email = "demo@example.org";
+    demoUser.NormalizedEmail = "DEMO@EXAMPLE.ORG";
+    var role = await setup.Roles.FirstOrDefaultAsync(r => r.Name == RoleNames.Visitor)
+        ?? setup.Roles.Add(new Microsoft.AspNetCore.Identity.IdentityRole<Guid>(RoleNames.Visitor) { Id = Guid.NewGuid() }).Entity;
+    setup.UserRoles.Add(new Microsoft.AspNetCore.Identity.IdentityUserRole<Guid> { UserId = visitor, RoleId = role.Id });
     var museum = new Museum { Name = "Presence A", Latitude = 0, Longitude = 0 };
     var foreign = new Museum { Name = "Presence B", Latitude = 1, Longitude = 1 };
     setup.Museums.AddRange(museum, foreign); await setup.SaveChangesAsync();
@@ -189,7 +195,7 @@ try
     builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
     builder.Services.AddControllers().AddApplicationPart(typeof(MuseumPresenceController).Assembly);
     builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseNpgsql(cs));
-    builder.Services.AddSingleton<TimeProvider>(clock); builder.Services.AddScoped<MuseumPresenceService>(); builder.Services.AddSingleton<IQrCodeService, QrCodeService>();
+    builder.Services.AddSingleton<TimeProvider>(clock); builder.Services.AddMemoryCache(); builder.Services.AddScoped<MuseumPresenceService>(); builder.Services.AddSingleton<IQrCodeService, QrCodeService>();
     var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("audit-presence-only-token-key-20261120-1234567890"));
     builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o => o.TokenValidationParameters = new() {
         ValidateIssuer = false, ValidateAudience = false, ValidateLifetime = true, ValidateIssuerSigningKey = true, IssuerSigningKey = key });
@@ -262,6 +268,34 @@ try
     Login(staff, RoleNames.MuseumStaff);
     var png = await client.GetAsync($"/api/museums/{museum.Id}/presence/checkpoints/{map.Id}/{entry}/qr");
     Check(png.IsSuccessStatusCode && (await png.Content.ReadAsByteArrayAsync()).Take(4).SequenceEqual(new byte[] { 137, 80, 78, 71 }), "staff downloads real PNG checkpoint QR");
+    var simulation = densityPath + "/simulation";
+    var demoRequest = new SimulationRequest("demo@example.org", gallery.Id, "allBusy", 18);
+    Login(stranger, RoleNames.MuseumStaff);
+    Check((await client.PutAsJsonAsync(simulation, demoRequest)).StatusCode == HttpStatusCode.Forbidden, "staff cannot simulate");
+    Login(staff, RoleNames.Admin);
+    Check((await client.PutAsJsonAsync(simulation, demoRequest with { GalleryId = -1 })).StatusCode == HttpStatusCode.BadRequest, "invalid room rejected");
+    Check((await client.PutAsJsonAsync(simulation, demoRequest)).IsSuccessStatusCode, "admin starts simulation");
+    async Task<JsonElement[]> DemoRooms(Guid id, bool routing = true)
+    {
+        Login(id, RoleNames.Visitor);
+        var response = await client.GetFromJsonAsync<JsonElement>(densityPath + "?routing=" + routing);
+        return response.GetProperty("data").GetProperty("rooms").EnumerateArray().ToArray();
+    }
+    Check((await DemoRooms(visitor, false)).All(r => r.GetProperty("level").GetString() == "high"), "map shows all busy");
+    Check((await client.DeleteAsync(simulation)).StatusCode == HttpStatusCode.Forbidden, "visitor cannot stop");
+    Check((await DemoRooms(other)).All(r => r.GetProperty("count").GetInt32() < 11), "other visitor unaffected");
+    clock.Advance(TimeSpan.FromMinutes(1));
+    Check((await DemoRooms(visitor)).Count(r => r.GetProperty("level").GetString() == "high") == 1, "alternatives reopen");
+    clock.Advance(TimeSpan.FromMinutes(1));
+    Check((await DemoRooms(visitor)).All(r => r.GetProperty("level").GetString() != "high"), "target reopens");
+    clock.Advance(TimeSpan.FromMinutes(8));
+    Check((await DemoRooms(visitor)).All(r => r.GetProperty("count").GetInt32() == 0), "simulation expires");
+    Login(staff, RoleNames.Admin);
+    Check((await client.PutAsJsonAsync(simulation, demoRequest with { Scenario = "forecast", Count = 9 })).IsSuccessStatusCode, "admin starts forecast");
+    Check((await DemoRooms(visitor)).Any(r => r.GetProperty("incoming").GetInt32() == 2), "forecast fills remaining capacity");
+    Login(staff, RoleNames.Admin);
+    Check((await client.DeleteAsync(simulation)).IsSuccessStatusCode, "admin stops simulation");
+    Check((await DemoRooms(visitor)).All(r => r.GetProperty("count").GetInt32() == 0), "real counts restored");
     Console.WriteLine($"PASS {checks} presence checks: GPS accuracy/age, QR ownership/revision/idempotency, freshness, rooms, routing, no progress side effects and HTTP roles.");
 }
 finally

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.AspNetCore.Mvc;
 using SMGS.Domain.Constants;
 using SMGS.Infrastructure.Services;
@@ -6,28 +7,72 @@ using SMGS.Infrastructure.Services;
 namespace SMGS.API.Controllers;
 
 [Route("api/museums/{museumId:int}/density")]
-public sealed class RoomDensityController(MuseumPresenceService service) : ExperienceControllerBase
+public sealed class RoomDensityController(MuseumPresenceService service, IMemoryCache cache, TimeProvider clock) : ExperienceControllerBase
 {
+    private static string Key(int id) => $"density-demo:{id}";
+
+    private DensitySimulation? Active(int id)
+    {
+        var demo = cache.Get<DensitySimulation>(Key(id));
+        return demo?.Expires > clock.GetUtcNow() ? demo : null;
+    }
+
+    [HttpPut("simulation"), Authorize(Roles = RoleNames.Admin)]
+    public async Task<IActionResult> Enable(int museumId, [FromBody] SimulationRequest request)
+    {
+        var simulation = await service.CreateSimulation(museumId, request);
+        cache.Set(Key(museumId), simulation, TimeSpan.FromMinutes(10));
+        return Result(new { simulation.Expires });
+    }
+
+    [HttpDelete("simulation"), Authorize(Roles = RoleNames.Admin)]
+    public IActionResult Disable(int museumId)
+    {
+        cache.Remove(Key(museumId));
+        return Result(true);
+    }
+
     [HttpGet, Authorize(Roles = RoleNames.Visitor + "," + RoleNames.Admin)]
     public async Task<IActionResult> Read(int museumId, [FromQuery] bool routing = false, [FromQuery] int? visitId = null)
     {
         Response.Headers.CacheControl = "private, no-store";
-        if (routing && !Admin)
+        var demo = Active(museumId);
+        var now = clock.GetUtcNow();
+        if (Admin)
         {
-            var estimates = await service.Density(museumId, UserId, visitId);
-            return Result(new { rooms = estimates.Select(r => new {
+            var real = await service.Density(museumId);
+            return Result(new { rooms = real, defaults = await service.DefaultLimits(museumId),
+                simulation = demo == null ? null : new { demo.Settings, demo.Expires, now,
+                    rooms = real.Select(r => demo.Preview(r, now)) } });
+        }
+        var rooms = await service.Density(museumId, routing ? UserId : null, routing ? visitId : null);
+        if (demo?.Visitor == UserId) rooms = rooms.Select(r => demo.Preview(r, now)).ToList();
+        if (routing)
+        {
+            return Result(new { rooms = rooms.Select(r => new {
                 r.GalleryId, r.Count, r.Limits.High, r.Level, r.ProjectedLevel, r.Incoming, r.Visited
             }) });
         }
-        var rooms = await service.Density(museumId);
-        if (Admin) return Result(new { rooms, defaults = await service.DefaultLimits(museumId) });
         return Result(new { rooms = rooms.Select(r => new { r.GalleryId, r.Count, r.Level }) });
     }
 
     [HttpPost("intent/{galleryId:int}"), Authorize(Roles = RoleNames.Visitor)]
     public async Task<IActionResult> Start(int museumId, int galleryId, [FromQuery] bool suggested = false,
         [FromQuery] int? originalGalleryId = null)
-        => Result(new { token = await service.StartIntent(museumId, galleryId, UserId, suggested, originalGalleryId) });
+    {
+        var demo = Active(museumId);
+        if (demo?.Visitor != UserId)
+            return Result(new { token = await service.StartIntent(museumId, galleryId, UserId, suggested, originalGalleryId) });
+        // Keep simulated routes out of other visitors' forecasts.
+        var now = clock.GetUtcNow();
+        var rooms = (await service.Density(museumId)).Select(r => demo.Preview(r, now)).ToList();
+        var target = rooms.SingleOrDefault(r => r.GalleryId == galleryId);
+        if (target == null) return BadRequest();
+        var original = rooms.FirstOrDefault(r => r.GalleryId == originalGalleryId);
+        var allowed = !suggested || target.ProjectedLevel is "low" or "medium" ||
+            original != null && MuseumPresenceService.LessCrowded(original, target);
+        return Result(new { token = allowed ? Guid.NewGuid() : (Guid?)null });
+    }
 
     [HttpDelete("intent/{token:guid}"), Authorize(Roles = RoleNames.Visitor)]
     public async Task<IActionResult> End(int museumId, Guid token)
