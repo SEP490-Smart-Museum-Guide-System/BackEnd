@@ -305,6 +305,11 @@ public class StaffAiDraftJobService(
                     var viNarration = code == "en"
                         ? (state.Outputs.GetValueOrDefault("vi")?.Trim() is { Length: > 0 } generatedVi ? generatedVi : request.SourceNarration?.Trim())
                         : null;
+                    if (code == "en" && string.IsNullOrWhiteSpace(viNarration) && languages.Contains("vi"))
+                    {
+                        failures.Add($"{shortLabel}: Chưa dịch được sang tiếng Anh vì chưa tạo xong bản tiếng Việt.");
+                        continue;
+                    }
                     var viTitle = code == "en"
                         ? (state.Titles.GetValueOrDefault("vi")?.Trim() is { Length: > 0 } generatedViTitle ? generatedViTitle : request.SourceTitle?.Trim())
                         : null;
