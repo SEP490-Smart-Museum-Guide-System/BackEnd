@@ -14,6 +14,7 @@ namespace SMGS.API.Controllers;
 [Route("api/[controller]")]
 [Produces("application/json")]
 [TypeFilter(typeof(CommerceExceptionFilter))]
+[TypeFilter(typeof(ExperienceExceptionFilter))]
 public class ArtifactsController(
     IArtifactService artifactService,
     ICommerceService commerce,

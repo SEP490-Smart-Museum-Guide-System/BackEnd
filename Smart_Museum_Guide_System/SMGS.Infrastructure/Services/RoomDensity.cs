@@ -11,6 +11,15 @@ public record RoomEstimate(int GalleryId, int Count, string Level, DensityLimits
 
 public sealed partial class MuseumPresenceService
 {
+    public Task<List<int>> ClosedGalleries(int museumId) => GalleryMaintenance.Closed(db, museumId);
+
+    public Task<List<PublicClosure>> ClosureTimes(int museumId) =>
+        db.Database.SqlQuery<PublicClosure>($"""
+            SELECT c.gallery_id AS "GalleryId", g."Name" AS "Name", c.expected_end AS "ExpectedEnd"
+            FROM gallery_maintenance c JOIN galleries g ON g."Id" = c.gallery_id
+            WHERE c.museum_id = {museumId} ORDER BY c.gallery_id
+            """).ToListAsync();
+
     private IQueryable<int> Rooms(int museumId) =>
         from g in db.Galleries join f in db.Floors on g.FloorId equals f.Id
         join b in db.Buildings on f.BuildingId equals b.Id
@@ -20,6 +29,7 @@ public sealed partial class MuseumPresenceService
     {
         await Museum(museumId);
         var map = await Map(museumId, mapId);
+        if (map.ClosedGalleryIds.Contains(galleryId)) throw new ExperienceException("Phòng đang bảo trì.", 409);
         if (map.RoomZones?.Any(z => z.GalleryId == galleryId) != true ||
             !await Rooms(museumId).ContainsAsync(galleryId))
             throw new ExperienceException("Phòng chưa có trên sơ đồ.", 400);
@@ -88,6 +98,8 @@ public sealed partial class MuseumPresenceService
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(71402, {museumId})");
         if (!await Rooms(museumId).ContainsAsync(galleryId))
             throw new ExperienceException("Phòng không thuộc bảo tàng.", 400);
+        if ((await GalleryMaintenance.Closed(db, museumId)).Contains(galleryId))
+            throw new ExperienceException("Phòng đang bảo trì.", 409);
         if (suggested)
         {
             var rooms = await Density(museumId, user);

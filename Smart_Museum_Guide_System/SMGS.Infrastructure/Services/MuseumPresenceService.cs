@@ -28,12 +28,14 @@ public sealed partial class MuseumPresenceService(ApplicationDbContext db, TimeP
         if (json is null) throw new ExperienceException("Sơ đồ chưa được xuất bản.", 404);
         var map = JsonSerializer.Deserialize<MapDocument>(json);
         if (map == null || map.Id != mapId || map.MuseumId != museumId) throw new ExperienceException("Sơ đồ không hợp lệ.", 409);
+        RoomBoundaries.ExcludeClosedRooms(map, await GalleryMaintenance.Closed(db, museumId));
         return map;
     }
     private static MapMarker Checkpoint(MapDocument map, Guid id)
     {
         var marker = map.Markers.SingleOrDefault(m => m.Id == id && m.IsActive && m.NodeId != null
             && (m.Type == "entrance" || m.Type == "gallery") && map.Nodes.Any(n => n.Id == m.NodeId));
+        if (marker?.UnderMaintenance == true) throw new ExperienceException("Phòng đang bảo trì. Vui lòng làm theo hướng dẫn của nhân viên.", 409);
         return marker ?? throw new ExperienceException("Điểm QR cổng/phòng không còn khả dụng trên sơ đồ.", 404);
     }
     public async Task<string> QrText(int museumId, int mapId, Guid markerId, Guid user, bool admin)
@@ -189,14 +191,29 @@ public sealed partial class MuseumPresenceService(ApplicationDbContext db, TimeP
         var map = await Map(museumId, r.MapId);
         if (current.MapId == map.Id && map.Revision != current.MapRevision) throw new ExperienceException("Sơ đồ vừa thay đổi. Hãy tải lại và quét QR mới.", 409);
         var target = r.TargetNodeId;
+        if (r.ArtifactId == null && target != null && map.Markers.Any(m => m.NodeId == target && m.UnderMaintenance))
+            throw new ExperienceException("Phòng đang bảo trì. Vui lòng chọn điểm khác.", 409);
         if (r.ArtifactId is int aid)
         {
-            if (!await db.Artifacts.AnyAsync(a => a.Id == aid && a.MuseumId == museumId && a.IsActive)) throw new ExperienceException("Hiện vật không khả dụng.", 404);
+            var active = await db.Artifacts.Where(a => a.Id == aid && a.MuseumId == museumId)
+                .Select(a => (bool?)a.IsActive).SingleOrDefaultAsync();
+            if (active == null) throw new ExperienceException("Hiện vật không khả dụng.", 404);
+            if (active == false) throw new ExperienceException("Hiện vật đang bảo trì. Vui lòng chọn điểm đến khác.", 409);
             var markers = map.Markers.Where(m => m.IsActive && m.IsDestination && m.ArtifactId == aid && m.NodeId != null).ToList();
             if (markers.Count != 1) throw new ExperienceException("Hiện vật chưa có vị trí duy nhất trên sơ đồ.", 422);
             target = markers[0].NodeId;
         }
         if (target == null) throw new ExperienceException("Hãy chọn điểm đến.");
+        if (r.ArtifactId == null)
+        {
+            var pins = map.Markers.Where(m => m.NodeId == target && m.IsActive && m.IsDestination).ToList();
+            if (pins.Count > 0 && pins.All(m => m.ArtifactId.HasValue))
+            {
+                var ids = pins.Select(m => m.ArtifactId!.Value).ToArray();
+                if (!await db.Artifacts.AnyAsync(a => a.MuseumId == museumId && ids.Contains(a.Id) && a.IsActive))
+                    throw new ExperienceException("Điểm đến hiện không khả dụng. Vui lòng chọn điểm khác.", 409);
+            }
+        }
         if (current.MapId is int fromMapId && fromMapId != map.Id)
         {
             var building = db.Floors.Where(f => f.Id == map.FloorId).Select(f => f.BuildingId);
@@ -206,6 +223,7 @@ public sealed partial class MuseumPresenceService(ApplicationDbContext db, TimeP
                     && building.Contains(floor.BuildingId)
                 select published.PublishedJson!).ToListAsync();
             var maps = snapshots.Select(json => JsonSerializer.Deserialize<MapDocument>(json)!).ToArray();
+            foreach (var floorMap in maps) RoomBoundaries.ExcludeClosedRooms(floorMap, map.ClosedGalleryIds);
             var origin = maps.SingleOrDefault(m => m.Id == fromMapId);
             if (origin == null || !maps.Any(m => m.Id == map.Id))
                 throw new ExperienceException("Chưa có đường dẫn giữa hai sơ đồ.", 422);

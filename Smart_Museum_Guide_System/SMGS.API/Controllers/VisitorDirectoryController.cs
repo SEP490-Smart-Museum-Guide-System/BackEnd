@@ -22,12 +22,13 @@ public class VisitorDirectoryController(ApplicationDbContext db) : ControllerBas
                 ? m.Translations.Where(t => t.LanguageCode == "en").Select(t => t.Name).FirstOrDefault() ?? m.Name : m.Name })
             .SingleOrDefaultAsync(token);
         if (museum is null) return NotFound(ResponseDto<object>.Fail("Không tìm thấy bảo tàng.", 404));
+        var closed = await GalleryMaintenance.Closed(db, museumId);
         var rooms = await (from g in db.Galleries.AsNoTracking()
             join f in db.Floors on g.FloorId equals f.Id
             join b in db.Buildings on f.BuildingId equals b.Id
             where b.MuseumId == museumId
             orderby b.Name, f.LevelNo, g.Name
-            select new { g.Id, Description = languageCode == "en" ? g.DescriptionEn ?? g.Description : g.Description,
+            select new { g.Id, UnderMaintenance = closed.Contains(g.Id), Description = languageCode == "en" ? g.DescriptionEn ?? g.Description : g.Description,
                 Name = languageCode == "en" ? g.NameEn ?? g.Name : g.Name, FloorId = f.Id,
                 FloorName = languageCode == "en" ? f.NameEn ?? f.Name : f.Name, f.LevelNo,
                 BuildingName = languageCode == "en" ? b.NameEn ?? b.Name : b.Name }).ToListAsync(token);

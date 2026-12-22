@@ -13,7 +13,8 @@ using SMGS.Infrastructure.Services;
 
 internal static class HttpChecks
 {
-    public static async Task Run(string connection, int mapId, int museumId, Guid staff)
+    public static async Task Run(string connection, int mapId, int museumId, Guid staff,
+        Guid visitor, Guid outsider, IReadOnlyDictionary<Guid, Guid> sessions, int galleryId)
     {
         using var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port; probe.Stop();
@@ -43,10 +44,10 @@ internal static class HttpChecks
             var path = $"api/indoor-maps/{mapId}";
             Check((await http.GetAsync(path + "/draft")).StatusCode == HttpStatusCode.Unauthorized, "anonymous draft blocked");
             Check((await http.GetAsync(path + "/published")).StatusCode == HttpStatusCode.Unauthorized, "anonymous published blocked");
-            void Login(Guid id, string role) => http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.GenerateAccessToken(id, "fixture@example.invalid", "Fixture", [role]).Token);
-            Login(staff, RoleNames.Visitor);
+            void Login(Guid id, string role) => http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.GenerateAccessToken(id, "fixture@example.invalid", "Fixture", [role], sessions[id]).Token);
+            Login(visitor, RoleNames.Visitor);
             Check((await http.GetAsync(path + "/draft")).StatusCode == HttpStatusCode.Forbidden, "visitor draft blocked");
-            Login(Guid.NewGuid(), RoleNames.MuseumStaff);
+            Login(outsider, RoleNames.MuseumStaff);
             Check((await http.GetAsync(path + "/draft")).StatusCode == HttpStatusCode.Forbidden, "foreign staff blocked");
             Login(staff, RoleNames.MuseumStaff);
             Check((await http.PostAsJsonAsync($"api/museums/{museumId}/indoor-staff", new { userId = staff })).StatusCode == HttpStatusCode.Forbidden, "staff cannot assign itself");
@@ -71,10 +72,32 @@ internal static class HttpChecks
             Check((await mapQr.Content.ReadAsByteArrayAsync()).SequenceEqual(artifactQr), "map and artifact download must encode the same existing QR");
             var publish = await http.PostAsJsonAsync(path + "/publish", new { map.Revision });
             Check(publish.IsSuccessStatusCode, "HTTP publish");
-            Login(staff, RoleNames.Visitor);
+            Login(visitor, RoleNames.Visitor);
             Check((await http.GetAsync(path + "/published")).IsSuccessStatusCode, "visitor published read");
             Check((await http.GetAsync(path + "/published/image")).IsSuccessStatusCode, "visitor published image");
             Check((await http.GetAsync(path + "/image")).StatusCode == HttpStatusCode.Forbidden, "visitor draft image blocked");
+            var maintenance = $"api/museums/{museumId}/gallery-maintenance/{galleryId}";
+            var emergency = new { mode = "emergency", reason = "Fixture", confirmed = true, expectedEnd = DateTimeOffset.UtcNow.AddHours(1) };
+            Check((await http.PostAsJsonAsync(maintenance, emergency)).StatusCode == HttpStatusCode.Forbidden, "visitor cannot close");
+            Login(outsider, RoleNames.MuseumStaff);
+            Check((await http.PostAsJsonAsync(maintenance, emergency)).StatusCode == HttpStatusCode.Forbidden, "unassigned staff cannot close");
+            Login(staff, RoleNames.MuseumStaff);
+            var close = await http.PostAsJsonAsync(maintenance, emergency);
+            Check(close.IsSuccessStatusCode, "assigned staff closes");
+            var started = (await close.Content.ReadFromJsonAsync<ResponseDto<GalleryStatus>>())!.Data!.Closures.Single().StartedAt;
+            var extension = new ExtendGallery(started, DateTimeOffset.Parse("2099-06-02T19:15:00+07:00"));
+            Check((await http.PutAsJsonAsync(maintenance + "/expected-end", extension)).IsSuccessStatusCode, "staff extends");
+            Login(visitor, RoleNames.Visitor);
+            Check((await http.GetFromJsonAsync<ResponseDto<MapDocument>>(path + "/published"))!.Data!.ClosedGalleryIds.Contains(galleryId), "visitor sees closure");
+            var publicStatus = await http.GetFromJsonAsync<System.Text.Json.JsonElement>($"api/museums/{museumId}/density/closed-galleries");
+            var publicRoom = publicStatus.GetProperty("data").GetProperty("closures")[0];
+            Check(publicRoom.GetProperty("expectedEnd").GetDateTimeOffset() == extension.ExpectedEnd &&
+                !publicRoom.TryGetProperty("reason", out _), "visitor sees updated estimate without internal reason");
+            Check((await http.PutAsJsonAsync(maintenance + "/expected-end", extension)).StatusCode == HttpStatusCode.Forbidden, "visitor cannot extend");
+            Check((await http.GetAsync("api/artifacts/scan/INDOOR-ARTIFACT-FIXTURE")).StatusCode == HttpStatusCode.Conflict, "closed gallery QR blocked");
+            Login(staff, RoleNames.MuseumStaff);
+            Check((await http.DeleteAsync(maintenance)).IsSuccessStatusCode, "staff reopens");
+            Console.WriteLine("PASS: room maintenance, QR block, published map and reopen.");
             Console.WriteLine("PASS: real HTTP role/museum authorization, multipart image validation, private image, stale image, QR download and published reads.");
         }
         finally

@@ -35,6 +35,7 @@ public class MapDraft
 }
 public class MapDocument : MapDraft
 {
+    public List<int> ClosedGalleryIds { get; set; } = [];
     public int Id { get; set; }
     public int MuseumId { get; set; }
     public int? FloorId { get; set; }

@@ -18,6 +18,32 @@ public static class RoomBoundaries
         Side(a, b, c) * Side(a, b, d) < 0 && Side(c, d, a) * Side(c, d, b) < 0 ||
         OnSegment(a, b, c) || OnSegment(a, b, d) || OnSegment(c, d, a) || OnSegment(c, d, b);
 
+    public static void ExcludeClosedRooms(MapDocument map, List<int> closed)
+    {
+        map.ClosedGalleryIds = closed;
+        if (closed.Count == 0) return;
+        var zones = map.RoomZones?.Where(z => closed.Contains(z.GalleryId)).ToList() ?? [];
+        var nodes = map.Nodes.ToDictionary(n => n.Id, n => new ZonePoint(n.X, n.Y));
+        bool Inside(ZonePoint p) => zones.Any(z => Contains(z, p));
+        var blocked = nodes.Where(n => Inside(n.Value)).Select(n => n.Key).ToHashSet();
+        foreach (var marker in map.Markers)
+        {
+            if (!(marker.GalleryId is int g && closed.Contains(g)) && !Inside(new(marker.X, marker.Y))) continue;
+            marker.UnderMaintenance = true;
+            marker.IsDestination = false;
+            if (marker.NodeId is Guid id) blocked.Add(id);
+        }
+        bool Crosses(ZonePoint a, ZonePoint b)
+        {
+            foreach (var zone in zones)
+                for (var i = 0; i < zone.Points.Count; i++)
+                    if (Intersects(a, b, zone.Points[i], zone.Points[(i + 1) % zone.Points.Count])) return true;
+            return false;
+        }
+        map.Edges.RemoveAll(e => blocked.Contains(e.FromNodeId) || blocked.Contains(e.ToNodeId) ||
+            nodes.TryGetValue(e.FromNodeId, out var a) && nodes.TryGetValue(e.ToNodeId, out var b) && Crosses(a, b));
+    }
+
     public static void Validate(List<RoomZone> zones)
     {
         var numbers = new HashSet<int>();

@@ -32,6 +32,14 @@ public sealed class RoomDensityController(MuseumPresenceService service, IMemory
         return Result(true);
     }
 
+    [HttpGet("closed-galleries"), Authorize(Roles = RoleNames.Visitor + "," + RoleNames.Admin)]
+    public async Task<IActionResult> Closed(int museumId)
+    {
+        Response.Headers.CacheControl = "private, no-store";
+        var closures = await service.ClosureTimes(museumId);
+        return Result(new { closedGalleryIds = closures.Select(c => c.GalleryId), closures, now = clock.GetUtcNow() });
+    }
+
     [HttpGet, Authorize(Roles = RoleNames.Visitor + "," + RoleNames.Admin)]
     public async Task<IActionResult> Read(int museumId, [FromQuery] bool routing = false, [FromQuery] int? visitId = null)
     {
@@ -46,6 +54,8 @@ public sealed class RoomDensityController(MuseumPresenceService service, IMemory
                     rooms = real.Select(r => demo.Preview(r, now)) } });
         }
         var rooms = await service.Density(museumId, routing ? UserId : null, routing ? visitId : null);
+        var closed = await service.ClosedGalleries(museumId);
+        rooms.RemoveAll(r => closed.Contains(r.GalleryId));
         if (demo?.Visitor == UserId) rooms = rooms.Select(r => demo.Preview(r, now)).ToList();
         if (routing)
         {
@@ -63,6 +73,7 @@ public sealed class RoomDensityController(MuseumPresenceService service, IMemory
         var demo = Active(museumId);
         if (demo?.Visitor != UserId)
             return Result(new { token = await service.StartIntent(museumId, galleryId, UserId, suggested, originalGalleryId) });
+        if ((await service.ClosedGalleries(museumId)).Contains(galleryId)) return Conflict();
         // Keep simulated routes out of other visitors' forecasts.
         var now = clock.GetUtcNow();
         var rooms = (await service.Density(museumId)).Select(r => demo.Preview(r, now)).ToList();

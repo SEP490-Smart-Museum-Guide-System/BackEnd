@@ -195,6 +195,10 @@ public class ArtifactService(
         var artifact = await artifactRepo.GetByQrCodeAsync(qrCode.Trim());
         if (artifact is null)
             return ResponseDto<ArtifactScanResponseDto>.Fail("Không tìm thấy hiện vật với mã QR này.", 404);
+        if (!artifact.IsActive)
+            return ResponseDto<ArtifactScanResponseDto>.Fail(languageCode == "en"
+                ? "This exhibit is under maintenance. Please scan another exhibit."
+                : "Hiện vật này đang bảo trì. Bạn vui lòng quét mã của hiện vật khác.", 409);
 
         var hasPremiumFeatures = commerce is not null
             && await commerce.CanUsePremiumArtifactFeatures(artifact.Id, userId);

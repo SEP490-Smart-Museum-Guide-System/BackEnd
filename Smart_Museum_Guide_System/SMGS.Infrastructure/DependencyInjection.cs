@@ -95,6 +95,7 @@ public static class DependencyInjection
         services.AddScoped<ICommerceService, CommerceService>();
         services.AddScoped<VoucherService>();
         services.AddScoped<IIndoorMapService, IndoorMapService>();
+        services.AddScoped<GalleryMaintenance>();
         services.AddSingleton<IndoorImageStore>();
         services.AddScoped<IArtifactContentRepository, ArtifactContentRepository>();
         services.AddScoped<IArtifactContentService, ArtifactContentService>();

@@ -142,7 +142,22 @@ internal static class DatabaseChecks
             map = await Call(s => s.Get(id, staff, false));
             await Call(s => s.Publish(id, map.Revision, false, staff, false));
             await Deny(() => Call(s => s.Published(id)), 404);
-            if (includeHttp) await HttpChecks.Run(builder.ConnectionString, id, museum.Id, staff);
+            if (includeHttp)
+            {
+                var visitor = Guid.NewGuid();
+                setup.Users.AddRange(
+                    new ApplicationUser { Id = visitor, UserName = "map-visitor", EmailConfirmed = true },
+                    new ApplicationUser { Id = outsider, UserName = "map-outsider" });
+                setup.UserRoles.AddRange(
+                    new IdentityUserRole<Guid> { UserId = visitor, RoleId = (await setup.Roles.SingleAsync(r => r.Name == RoleNames.Visitor)).Id },
+                    new IdentityUserRole<Guid> { UserId = outsider, RoleId = role.Id });
+                var sessions = new[] { staff, visitor, outsider }.ToDictionary(user => user, _ => Guid.NewGuid());
+                foreach (var (user, session) in sessions)
+                    setup.UserTokens.Add(new IdentityUserToken<Guid> { UserId = user, LoginProvider = "SMGS",
+                        Name = "ActiveSession", Value = session.ToString() });
+                await setup.SaveChangesAsync();
+                await HttpChecks.Run(builder.ConnectionString, id, museum.Id, staff, visitor, outsider, sessions, room.Id);
+            }
             Console.WriteLine("PASS: room boundaries persist across legacy saves, block misplaced artifact publication, and accept the corrected position.");
             Console.WriteLine("PASS: PostgreSQL baseline/repeat migration, preserved fixtures, staff scope, layout/floor checks, graph roundtrip, atomic failures, revision conflicts, immutable publication, QR and foreign links. Historical upgrade not verified.");
         }

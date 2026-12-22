@@ -7,6 +7,8 @@ using SMGS.Application.Services;
 using SMGS.Domain.Entities;
 using SMGS.Domain.Interfaces;
 using SMGS.Infrastructure.Data;
+using SMGS.Infrastructure.Services;
+using SMGS.Application.DTOs.Experience;
 
 namespace SMGS.Infrastructure.Repositories;
 
@@ -217,7 +219,7 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
     {
         var normalized = qrCode.Trim();
         return await DetailedQuery
-            .FirstOrDefaultAsync(a => a.QrCode == normalized && a.IsActive);
+            .FirstOrDefaultAsync(a => a.QrCode == normalized);
     }
 
     public async Task<(Artifact? Created, string? Error)> CreateAsync(
@@ -279,6 +281,8 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
             return (null, "Mã hiện vật đã tồn tại trong bảo tàng này.");
         }
 
+        if (artifact.GalleryId is int roomId && (await GalleryMaintenance.Closed(db, artifact.MuseumId)).Contains(roomId))
+            return (null, "Phòng đang bảo trì. Vui lòng chọn phòng khác.");
         db.Artifacts.Add(artifact);
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
@@ -287,10 +291,17 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
 
     public async Task<bool> UpdateAsync(Artifact artifact, bool checkCode = false)
     {
-        await using var transaction = checkCode ? await db.Database.BeginTransactionAsync() : null;
+        await using var transaction = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync() : null;
+        await LockMuseumAsync(artifact.MuseumId);
+        var closed = await GalleryMaintenance.Closed(db, artifact.MuseumId);
+        if (closed.Count > 0)
+        {
+            var original = await db.Artifacts.AsNoTracking().Where(a => a.Id == artifact.Id).Select(a => a.GalleryId).SingleOrDefaultAsync();
+            if (closed.Contains(original ?? 0) || closed.Contains(artifact.GalleryId ?? 0))
+                throw new ExperienceException("Phòng đang bảo trì. Hãy mở lại phòng trước khi thay đổi hiện vật.", 409);
+        }
         if (checkCode)
         {
-            await LockMuseumAsync(artifact.MuseumId);
             if (await ExistsByNameAsync(artifact.MuseumId, artifact.Name, artifact.Id))
                 return false;
             if (!string.IsNullOrWhiteSpace(artifact.Code) &&
@@ -314,8 +325,15 @@ public class ArtifactRepository(ApplicationDbContext db) : IArtifactRepository
 
     public async Task<ArtifactDeletionResult> DeleteHiddenAsync(int id)
     {
+        await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync() : null;
+        var museumId = await db.Artifacts.Where(a => a.Id == id).Select(a => a.MuseumId).SingleOrDefaultAsync();
+        await LockMuseumAsync(museumId);
+        var closed = await GalleryMaintenance.Closed(db, museumId);
+        if (closed.Count > 0 && await db.Artifacts.AnyAsync(a => a.Id == id && closed.Contains(a.GalleryId ?? 0)))
+            throw new ExperienceException("Không thể xóa hiện vật khi phòng đang bảo trì.", 409);
         var archived = await db.Artifacts.Where(a => a.Id == id && !a.IsActive)
             .ExecuteUpdateAsync(update => update.SetProperty(a => a.DeletedAt, DateTime.UtcNow));
+        if (tx != null) await tx.CommitAsync();
         if (archived != 0) return ArtifactDeletionResult.Deleted;
         return await db.Artifacts.AnyAsync(a => a.Id == id)
             ? ArtifactDeletionResult.Active : ArtifactDeletionResult.NotFound;

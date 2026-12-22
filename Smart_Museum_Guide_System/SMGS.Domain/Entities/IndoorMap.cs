@@ -62,6 +62,8 @@ public class MapMarker
     public int? GalleryId { get; set; }
     public Guid? NodeId { get; set; }
     public bool IsDestination { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool UnderMaintenance { get; set; }
     public bool IsActive { get; set; } = true;
 }
 

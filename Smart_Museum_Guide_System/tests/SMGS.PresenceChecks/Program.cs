@@ -143,6 +143,23 @@ try
     upperDocument.Nodes[0].ConnectorCode = "stairs-a";
     map2.PublishedJson = JsonSerializer.Serialize(upperDocument);
     await setup.SaveChangesAsync();
+    var scans = new SMGS.Application.Services.ArtifactService(
+        new SMGS.Infrastructure.Repositories.ArtifactRepository(setup),
+        new SMGS.Infrastructure.Repositories.ArtifactContentRepository(setup), new QrCodeService());
+    artifact.IsActive = false;
+    await setup.SaveChangesAsync();
+    var blocked = await scans.ScanAsync(artifact.QrCode!);
+    Check(blocked.StatusCode == 409 && blocked.Data == null && blocked.Message.Contains("bảo trì"), "maintenance QR has a specific error");
+    Check((await scans.ScanAsync("unknown-test-code")).StatusCode == 404, "unknown QR remains distinct");
+    var maps = new IndoorMapService(setup);
+    var pin = (await maps.Published(map.Id)).Markers.Single(m => m.Id == artMarker);
+    Check(pin.UnderMaintenance && pin.IsActive && !pin.IsDestination, "published pin visible but not routable");
+    await Denied(() => Run(s => s.Route(museum.Id, visitor, new(map.Id, null, artifact.Id, visit.Id))), 409);
+    await Denied(() => Run(s => s.Route(museum.Id, visitor, new(map.Id, nodes[2], null, visit.Id))), 409);
+    artifact.IsActive = true;
+    await setup.SaveChangesAsync();
+    pin = (await maps.Published(map.Id)).Markers.Single(m => m.Id == artMarker);
+    Check(!pin.UnderMaintenance && pin.IsDestination, "reopened without republishing");
     var acrossFloors = JsonSerializer.SerializeToElement(await Run(s =>
         s.Route(museum.Id, visitor, new(map.Id, null, artifact.Id, visit.Id))));
     var segments = acrossFloors.GetProperty("Segments");
@@ -296,6 +313,56 @@ try
     Login(staff, RoleNames.Admin);
     Check((await client.DeleteAsync(simulation)).IsSuccessStatusCode, "admin stops simulation");
     Check((await DemoRooms(visitor)).All(r => r.GetProperty("count").GetInt32() == 0), "real counts restored");
+    var atOpening = new DateTimeOffset(2026, 12, 14, 1, 0, 0, TimeSpan.Zero);
+    const string hours = "08:00 - 17:00 (Thứ 2, Thứ 3, Thứ 7)";
+    Check(GalleryMaintenance.Open(hours, atOpening) == true &&
+        GalleryMaintenance.Open(hours, atOpening.AddMinutes(-1)) == false &&
+        GalleryMaintenance.Open(hours, atOpening.AddHours(9)) == false &&
+        GalleryMaintenance.Open(hours, atOpening.AddDays(-1)) == false &&
+        GalleryMaintenance.Open("08:00 – 17:00 (Thứ hai – Chủ nhật)", atOpening.AddDays(-1)) == true &&
+        GalleryMaintenance.Open("unknown", atOpening) == null, "Vietnamese opening hours and exact boundaries");
+    museum.OpeningHours = hours;
+    var hidden = new Artifact { Name = "Hidden", MuseumId = museum.Id, GalleryId = gallery.Id,
+        QrCode = "hidden-qr", IsActive = false, UnavailableReason = "Riêng" };
+    setup.Artifacts.Add(hidden);
+    await setup.SaveChangesAsync();
+    await setup.Artifacts.Where(a => a.Id == hidden.Id).ExecuteUpdateAsync(s => s.SetProperty(a => a.IsActive, false));
+    var schedule = new PresenceClock(atOpening.AddMinutes(-1));
+    var maintenance = new GalleryMaintenance(setup, schedule, new NotificationService(setup));
+    var routine = new CloseGallery("routine", "Vệ sinh", true);
+    await Denied(() => maintenance.Change(museum.Id, gallery.Id, other, false, routine), 403);
+    await Denied(() => maintenance.Change(museum.Id, gallery.Id, staff, true, routine with { ExpectedEnd = atOpening.AddHours(-1) }), 400);
+    await maintenance.Change(museum.Id, gallery.Id, staff, true, routine with { ExpectedEnd = atOpening });
+    schedule.Advance(TimeSpan.FromHours(1));
+    var session = (await maintenance.Read(museum.Id)).Closures.Single();
+    Check(session.ExpectedEnd == atOpening.UtcDateTime, "overdue room remains closed");
+    var extend = new ExtendGallery(session.StartedAt, atOpening.AddHours(3));
+    await Denied(() => maintenance.Extend(museum.Id, gallery.Id, other, false, extend), 403);
+    await maintenance.Extend(museum.Id, gallery.Id, staff, false, extend);
+    await Denied(() => maintenance.Extend(museum.Id, gallery.Id, staff, false, extend with { ExpectedEnd = atOpening.AddHours(2) }), 409);
+    Check((await Run(s => s.ClosureTimes(museum.Id))).Single().ExpectedEnd == extend.ExpectedEnd.UtcDateTime, "visitor sees extension during open hours");
+    Check((await maintenance.Read(museum.Id)).Closures.Count == 1 &&
+        !await setup.Artifacts.AnyAsync(a => a.GalleryId == gallery.Id && a.IsActive), "closure survives opening and covers all exhibits");
+    Check((await maps.Published(map.Id)).ClosedGalleryIds.Contains(gallery.Id), "closed room visible on map");
+    Check(await setup.Notifications.AnyAsync(n => n.Type == "GALLERY_CLOSED" && n.RecipientId == visitor), "active visitor notified on closure");
+    var crossing = new MapDocument {
+        Nodes = [new() { Id = nodes[0], X = 0, Y = .5 }, new() { Id = nodes[1], X = 1, Y = .5 }],
+        Edges = [new() { FromNodeId = nodes[0], ToNodeId = nodes[1] }],
+        RoomZones = [new(gallery.Id, [new(.4,.4), new(.6,.4), new(.6,.6), new(.4,.6)])]
+    };
+    SMGS.Application.Services.RoomBoundaries.ExcludeClosedRooms(crossing, [gallery.Id]);
+    Check(crossing.Edges.Count == 0, "path cannot cut through closed polygon");
+    await Denied(() => scans.SetActiveAsync(artifact.Id, true), 409);
+    await Denied(() => Run(s => s.StartIntent(museum.Id, gallery.Id, visitor, false)), 409);
+    await maintenance.Change(museum.Id, gallery.Id, staff, true, null);
+    Check(await setup.Artifacts.AnyAsync(a => a.Id == artifact.Id && a.IsActive) &&
+        await setup.Artifacts.AnyAsync(a => a.Id == hidden.Id && !a.IsActive && a.UnavailableReason == "Riêng"), "reopen preserves independent maintenance");
+    Check(await setup.Notifications.AnyAsync(n => n.Type == "GALLERY_REOPENED" && n.RecipientId == visitor), "active visitor notified on reopening");
+    await Denied(() => maintenance.Change(museum.Id, gallery.Id, staff, true, routine), 409);
+    await maintenance.Change(museum.Id, gallery.Id, staff, true, routine with { Mode = "emergency" });
+    await Denied(() => maintenance.Extend(museum.Id, gallery.Id, staff, false, extend), 409);
+    Check((await maintenance.Read(museum.Id)).Closures.Single().Emergency, "emergency closes during opening hours");
+    await maintenance.Change(museum.Id, gallery.Id, staff, true, null);
     Console.WriteLine($"PASS {checks} presence checks: GPS accuracy/age, QR ownership/revision/idempotency, freshness, rooms, routing, no progress side effects and HTTP roles.");
 }
 finally

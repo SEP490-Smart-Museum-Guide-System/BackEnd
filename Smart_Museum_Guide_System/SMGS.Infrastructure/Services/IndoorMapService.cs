@@ -483,9 +483,15 @@ public class IndoorMapService(ApplicationDbContext db) : IIndoorMapService
         if (document.RoomZones is { } zones && zones.Any(z => z.RoomNumber == null))
             document.RoomZones = NumberRooms(zones).ToList();
         var pinIds = document.Markers.Where(m => m.ArtifactId.HasValue).Select(m => m.ArtifactId!.Value).ToArray();
-        var archived = await db.Artifacts.IgnoreQueryFilters().Where(a => a.DeletedAt != null && pinIds.Contains(a.Id))
-            .Select(a => a.Id).ToListAsync();
-        document.Markers.RemoveAll(m => m.ArtifactId is int artifactId && archived.Contains(artifactId));
+        var active = await db.Artifacts.Where(a => a.MuseumId == document.MuseumId && pinIds.Contains(a.Id))
+            .ToDictionaryAsync(a => a.Id, a => a.IsActive);
+        document.Markers.RemoveAll(m => m.ArtifactId is int artifactId && !active.ContainsKey(artifactId));
+        foreach (var marker in document.Markers)
+        {
+            marker.UnderMaintenance = marker.ArtifactId is int aid && !active[aid];
+            if (marker.UnderMaintenance) marker.IsDestination = false;
+        }
+        RoomBoundaries.ExcludeClosedRooms(document, await GalleryMaintenance.Closed(db, document.MuseumId));
         if (System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "en") return document;
         document.Name = document.NameEn ?? document.Name;
         var artifactIds = document.Markers.Where(m => m.ArtifactId.HasValue).Select(m => m.ArtifactId!.Value).ToArray();
