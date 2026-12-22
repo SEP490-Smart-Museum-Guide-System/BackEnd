@@ -51,6 +51,16 @@ internal static class DatabaseChecks
             await setup.Database.ExecuteSqlRawAsync(setup.Database.GenerateCreateScript());
             var contentMigration = new SMGS.Infrastructure.Migrations.ContentSubmissionId();
             var sqlGenerator = setup.GetService<IMigrationsSqlGenerator>();
+            // GenerateCreateScript omits tables managed exclusively by SQL migrations.
+            Migration[] maintenanceMigrations =
+            [
+                new SMGS.Infrastructure.Migrations.AddGalleryMaintenance(),
+                new SMGS.Infrastructure.Migrations.AddGalleryExpectedEnd()
+            ];
+            foreach (var migration in maintenanceMigrations)
+                foreach (var command in sqlGenerator.Generate(migration.UpOperations, setup.Model))
+                    await setup.Database.ExecuteSqlRawAsync(command.CommandText);
+
             foreach (var command in sqlGenerator.Generate(contentMigration.DownOperations, setup.Model))
                 await setup.Database.ExecuteSqlRawAsync(command.CommandText);
             foreach (var command in sqlGenerator.Generate(contentMigration.UpOperations, setup.Model))
