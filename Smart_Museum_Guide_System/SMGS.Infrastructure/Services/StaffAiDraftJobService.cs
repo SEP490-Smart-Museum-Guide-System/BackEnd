@@ -439,9 +439,10 @@ public class StaffAiDraftJobService(
             if (isBusy && busyRetries < 3)
             {
                 busyRetries++;
+                var waitSeconds = busyRetries * 3;
                 await UpdateJobAsync(db, jobId, "running", 3,
-                    $"Space đang bận khi tạo {label}; thử lại sau {busyRetries * 5}s…", "", state, null, token);
-                await Task.Delay(TimeSpan.FromSeconds(busyRetries * 5), token);
+                    $"Space đang bận khi tạo {label}; thử lại sau {waitSeconds}s…", "", state, null, token);
+                await Task.Delay(TimeSpan.FromSeconds(waitSeconds), token);
                 continue;
             }
             if (isTransient && transientRetries < 2)
