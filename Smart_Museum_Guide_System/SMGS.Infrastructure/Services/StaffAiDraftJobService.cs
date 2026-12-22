@@ -216,6 +216,14 @@ public class StaffAiDraftJobService(
                 {
                     var drafts = ParseStoredQuizItems(state.Outputs.GetValueOrDefault(code, ""));
                     if (drafts.Count >= request.Count) continue;
+                    var viDraftCount = code == "en"
+                        ? ParseStoredQuizItems(state.Outputs.GetValueOrDefault("vi", "")).Count
+                        : drafts.Count;
+                    if (code == "en" && languages.Contains("vi") && viDraftCount == 0 && state.ViQuizSources.Count == 0)
+                    {
+                        failures.Add($"{shortLabel}: Chưa dịch được bộ câu hỏi tiếng Anh vì chưa tạo xong bộ tiếng Việt.");
+                        continue;
+                    }
 
                     var round = 0;
                     while (drafts.Count < request.Count && round < 3)
@@ -238,6 +246,8 @@ public class StaffAiDraftJobService(
                                 .ToArray();
                             if (untranslated.Length > 0) sourceBatch = untranslated;
                         }
+                        if (code == "en" && languages.Contains("vi") && sourceBatch is null && viDraftCount < request.Count)
+                            break;
 
                         var progressMsg = sourceBatch is { Length: > 0 }
                             ? $"Đang dịch {label} từ {sourceBatch.Length} câu tiếng Việt ({drafts.Count}/{request.Count} đã có)…"
@@ -291,7 +301,7 @@ public class StaffAiDraftJobService(
                         await UpdateJobAsync(db, jobId, "running", 3,
                             $"Đã nhận {drafts.Count}/{request.Count} câu {label}…", "", state, null, token);
 
-                        if (received.Count < batchCount && !(code == "en" && drafts.Count < request.Count)) break;
+                        if (received.Count < batchCount && HasInsufficientSourceWarning(responseData.Draft)) break;
                     }
 
                     if (drafts.Count < request.Count && !failures.Any(f => f.StartsWith(shortLabel + ":")))
@@ -521,6 +531,22 @@ public class StaffAiDraftJobService(
                 .ToList() ?? [];
         }
         catch { return []; }
+    }
+
+    private static bool HasInsufficientSourceWarning(JsonElement draft)
+    {
+        if (draft.ValueKind != JsonValueKind.Object
+            || !draft.TryGetProperty("warnings", out var warnings)
+            || warnings.ValueKind != JsonValueKind.Array)
+            return false;
+        foreach (var item in warnings.EnumerateArray())
+        {
+            var text = item.ValueKind == JsonValueKind.String ? item.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(text)
+                && text.Contains("Chưa đủ đoạn tư liệu", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private static List<StaffAiSourceQuestion> ExtractQuizQuestions(JsonElement draft, int batchCount)
