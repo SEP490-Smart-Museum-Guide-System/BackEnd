@@ -76,9 +76,9 @@ jobs:
       contents: read
       id-token: write
     env:
-      AWS_REGION: ap-southeast-2
-      INSTANCE_ID: i-01915e4c9035c7542
-      RELEASE_BUCKET: smgs-release-263824391117-7566eb9-demo
+      AWS_REGION: ap-south-1
+      INSTANCE_ID: i-0ec36e30e56890c52
+      RELEASE_BUCKET: smgs-release-324126663960-mumbai
     steps:
       - uses: actions/checkout@v4
         with:
@@ -113,7 +113,7 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ env.AWS_REGION }}
-          role-to-assume: arn:aws:iam::263824391117:role/smgs-github-main-deploy
+          role-to-assume: arn:aws:iam::324126663960:role/smgs-github-main-deploy
       - name: Deploy and verify EC2
         shell: bash
         run: |

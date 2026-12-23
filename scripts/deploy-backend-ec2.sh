@@ -28,8 +28,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-aws s3 cp "s3://smgs-release-263824391117-7566eb9-demo/ci/$revision/$digest.tar.gz" \
-    "$stage/release.tar.gz" --region ap-southeast-2 --only-show-errors
+aws s3 cp "s3://smgs-release-324126663960-mumbai/ci/$revision/$digest.tar.gz" \
+    "$stage/release.tar.gz" --region ap-south-1 --only-show-errors
 echo "$digest  $stage/release.tar.gz" | sha256sum -c -
 tar -xzf "$stage/release.tar.gz" -C "$stage"
 test -x "$stage/app/SMGS.API"
@@ -61,7 +61,7 @@ swapped=true
 mv "$stage/app" "$live"
 systemctl start smgs
 
-api=https://smgs-52-62-165-39.sslip.io
+api=https://smgs-15-207-192-10.sslip.io
 for attempt in {1..20}; do
     museums=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$api/api/museums" 2>/dev/null || true)
     ticket=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' \
