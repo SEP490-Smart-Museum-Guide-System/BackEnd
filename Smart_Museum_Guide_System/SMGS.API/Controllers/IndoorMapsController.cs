@@ -15,7 +15,7 @@ namespace SMGS.API.Controllers;
 [ApiController]
 [TypeFilter(typeof(MediaErrorFilter))]
 [Route("api")]
-[Authorize]
+[Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
 [TypeFilter(typeof(IndoorMapErrorFilter))]
 public class IndoorMapsController(IIndoorMapService service, IndoorImageStore images, IArtifactService artifacts) : ControllerBase
 {
@@ -24,69 +24,53 @@ public class IndoorMapsController(IIndoorMapService service, IndoorImageStore im
     private bool Admin => User.IsInRole(RoleNames.Admin);
     private static object OkData<T>(T data) => ResponseDto<T>.Success(data);
 
-    [Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator)]
-    [HttpGet("me/museums")]
-    public async Task<object> Museums() => OkData(await service.Museums(UserId, Admin));
-
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpGet("museums/{museumId:int}/indoor-structure")]
     public async Task<object> Structure(int museumId) => OkData(await service.Structure(museumId, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPut("museums/{museumId:int}/indoor-structure")]
     public async Task<object> Layout(int museumId, LayoutRequest request)
     {
         await service.SetLayout(museumId, request.Layout, UserId, Admin); return OkData(true);
     }
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPost("museums/{museumId:int}/buildings")]
     public async Task<object> Building(int museumId, BuildingRequest request) => OkData(await service.AddBuilding(museumId, request, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPut("museums/{museumId:int}/buildings/{buildingId:int}")]
     public async Task<object> UpdateBuilding(int museumId, int buildingId, BuildingRequest request)
         => OkData(await service.UpdateBuilding(museumId, buildingId, request, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpDelete("museums/{museumId:int}/buildings/{buildingId:int}")]
     public async Task<object> DeleteBuilding(int museumId, int buildingId)
     {
         await service.DeleteBuilding(museumId, buildingId, UserId, Admin); return OkData(true);
     }
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPost("museums/{museumId:int}/floors")]
     public async Task<object> Floor(int museumId, FloorRequest request) => OkData(await service.AddFloor(museumId, request, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPut("museums/{museumId:int}/floors/{floorId:int}")]
     public async Task<object> UpdateFloor(int museumId, int floorId, FloorRequest request)
         => OkData(await service.UpdateFloor(museumId, floorId, request, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpDelete("museums/{museumId:int}/floors/{floorId:int}")]
     public async Task<object> DeleteFloor(int museumId, int floorId)
     {
         await service.DeleteFloor(museumId, floorId, UserId, Admin); return OkData(true);
     }
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpGet("museums/{museumId:int}/galleries")]
     public async Task<object> Galleries(int museumId, [FromQuery] int? floorId)
         => OkData(await service.Galleries(museumId, floorId, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPost("museums/{museumId:int}/galleries")]
     public async Task<object> AddGallery(int museumId, GalleryRequest request)
         => OkData(await service.AddGallery(museumId, request, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPut("museums/{museumId:int}/galleries/{galleryId:int}")]
     public async Task<object> UpdateGallery(int museumId, int galleryId, GalleryRequest request)
         => OkData(await service.UpdateGallery(museumId, galleryId, request, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpDelete("museums/{museumId:int}/galleries/{galleryId:int}")]
     public async Task<object> DeleteGallery(int museumId, int galleryId)
     {
@@ -100,28 +84,22 @@ public class IndoorMapsController(IIndoorMapService service, IndoorImageStore im
         await service.Assign(museumId, request.UserId); return OkData(true);
     }
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpGet("museums/{museumId:int}/indoor-maps")]
     public async Task<object> Maps(int museumId) => OkData(await service.Maps(museumId, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPost("museums/{museumId:int}/indoor-maps")]
     public async Task<object> Create(int museumId, CreateMapRequest request) => OkData(await service.Create(museumId, request, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpGet("indoor-maps/{id:int}/draft")]
     public async Task<object> Draft(int id) => OkData(await service.Get(id, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpGet("indoor-maps/{id:int}/links")]
     public async Task<object> Links(int id) => OkData(await service.Links(id, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPut("indoor-maps/{id:int}/draft")]
     [RequestSizeLimit(2 * 1024 * 1024)]
     public async Task<object> Save(int id, MapDraft draft) => OkData(await service.Save(id, draft, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPost("indoor-maps/{id:int}/image")]
     [RequestSizeLimit(11 * 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = 11 * 1024 * 1024)]
@@ -135,23 +113,18 @@ public class IndoorMapsController(IIndoorMapService service, IndoorImageStore im
         catch { await images.Delete(saved.Key); throw; }
     }
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpGet("indoor-maps/{id:int}/image")]
     public async Task<IActionResult> Image(int id) => await ImageResult(id, false);
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPost("indoor-maps/{id:int}/publish")]
     public async Task<object> Publish(int id, RevisionRequest request) => OkData(await service.Publish(id, request.Revision, true, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPost("indoor-maps/{id:int}/unpublish")]
     public async Task<object> Unpublish(int id, RevisionRequest request) => OkData(await service.Publish(id, request.Revision, false, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpPost("indoor-maps/{id:int}/preview-route")]
     public async Task<object> Route(int id, RouteRequest request) => OkData(await service.Route(id, request, UserId, Admin));
 
-    [Authorize(Roles = RoleNames.MuseumStaff + "," + RoleNames.Admin)]
     [HttpGet("indoor-maps/{id:int}/qr/{markerId:guid}")]
     public async Task<IActionResult> Qr(int id, Guid markerId)
     {

@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Globalization;
+using System.Security.Claims;
 using SMGS.Application.DTOs.Common;
+using SMGS.Application.DTOs.IndoorMap;
 using SMGS.Application.DTOs.Museum.Request;
 using SMGS.Application.DTOs.Museum.Response;
 using SMGS.Application.Interfaces;
@@ -12,8 +14,19 @@ namespace SMGS.API.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 [Produces("application/json")]
-public class MuseumsController(IMuseumService museumService) : ControllerBase
+public class MuseumsController(IMuseumService museumService, IIndoorMapService indoorMapService) : ControllerBase
 {
+    [Authorize(Roles = RoleNames.Admin + "," + RoleNames.MuseumStaff + "," + RoleNames.Curator)]
+    [HttpGet("~/api/me/museums")]
+    [ProducesResponseType(typeof(ResponseDto<IReadOnlyList<MuseumOption>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetMyAssignedMuseums()
+    {
+        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+            return Unauthorized(ResponseDto<object>.Fail("Phiên đăng nhập không hợp lệ.", 401));
+
+        var assigned = await indoorMapService.Museums(userId, User.IsInRole(RoleNames.Admin));
+        return Ok(ResponseDto<IReadOnlyList<MuseumOption>>.Success(assigned));
+    }
     /// <summary>
     /// Lấy danh sách bảo tàng (phân trang, tìm kiếm).
     /// </summary>
