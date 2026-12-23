@@ -171,6 +171,8 @@ public record AttemptResult(long Id, long DailyEntryId, string Status, int Total
 {
     public int PointsEarned { get; init; }
     public IReadOnlyList<EarnedBadge> NewBadges { get; init; } = [];
+    public string LanguageCode { get; init; } = "vi";
+    public string? QuizTitle { get; init; }
 }
 public record BadgeRequest([Required, StringLength(50)] string Code, [Required, StringLength(200)] string Name,
     int? MuseumId, [RegularExpression("^(scan_artifacts|quiz_correct|tours_completed)$")] string Metric, [Range(1, 100000)] int Threshold);

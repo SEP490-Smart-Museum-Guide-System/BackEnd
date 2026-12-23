@@ -71,7 +71,7 @@ public interface IQuestionBankService
 public interface IDailyQuizService
 {
     Task UnlockAsync(RecognitionHistory recognition);
-    Task<IReadOnlyList<DailyQuizEntry>> GetTodayAsync(Guid user);
+    Task<IReadOnlyList<DailyQuizEntry>> GetTodayAsync(Guid user, string? languageCode = null);
     Task SetDeferredAsync(long id, bool deferred, Guid user);
 }
 public interface IQuizAttemptService

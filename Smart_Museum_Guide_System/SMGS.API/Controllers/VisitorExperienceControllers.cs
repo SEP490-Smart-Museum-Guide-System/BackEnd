@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -161,7 +162,14 @@ public class QuestionBankController(IQuestionBankService service) : ExperienceCo
 public class DailyQuizController(IDailyQuizService service) : ExperienceControllerBase
 {
     [HttpGet("today")]
-    public async Task<IActionResult> Today() => Result(await service.GetTodayAsync(UserId));
+    public async Task<IActionResult> Today([FromQuery] string? languageCode = null)
+    {
+        var effectiveLang = string.IsNullOrWhiteSpace(languageCode)
+            ? CultureInfo.CurrentUICulture.TwoLetterISOLanguageName
+            : languageCode;
+        var normalized = effectiveLang.Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase) ? "en" : "vi";
+        return Result(await service.GetTodayAsync(UserId, normalized));
+    }
     [HttpPut("{id:long}/deferred")]
     public async Task<IActionResult> Defer(long id, [FromQuery] bool deferred = true)
     {

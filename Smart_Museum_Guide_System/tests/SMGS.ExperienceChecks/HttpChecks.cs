@@ -56,6 +56,21 @@ static class HttpChecks
             await Expect(HttpMethod.Get, settings, HttpStatusCode.OK, staff, RoleNames.Admin);
             await Expect(HttpMethod.Get, "/api/daily-quizzes/today", HttpStatusCode.Unauthorized);
             await Expect(HttpMethod.Get, "/api/daily-quizzes/today", HttpStatusCode.Forbidden, staff, RoleNames.MuseumStaff);
+            using (var viDaily = await Send(HttpMethod.Get, "/api/daily-quizzes/today?languageCode=vi", visitor, RoleNames.Visitor))
+            {
+                if (viDaily.StatusCode != HttpStatusCode.OK) throw new Exception("HTTP daily quiz vi failed: " + viDaily.StatusCode);
+                using var viDoc = JsonDocument.Parse(await viDaily.Content.ReadAsStringAsync());
+                var viItems = viDoc.RootElement.GetProperty("data");
+                if (viItems.GetArrayLength() != 1 || viItems[0].GetProperty("languageCode").GetString() != "vi")
+                    throw new Exception("Expected exactly 1 VI daily quiz entry");
+            }
+            using (var enDaily = await Send(HttpMethod.Get, "/api/daily-quizzes/today?languageCode=en", visitor, RoleNames.Visitor))
+            {
+                if (enDaily.StatusCode != HttpStatusCode.OK) throw new Exception("HTTP daily quiz en failed: " + enDaily.StatusCode);
+                using var enDoc = JsonDocument.Parse(await enDaily.Content.ReadAsStringAsync());
+                if (enDoc.RootElement.GetProperty("data").GetArrayLength() != 0)
+                    throw new Exception("English visitor must not receive Vietnamese-only daily quiz");
+            }
             await Expect(HttpMethod.Get, $"/api/tours/{tourId}", HttpStatusCode.OK);
             await Expect(HttpMethod.Get, $"/api/tours/manage?museumId={museumId}", HttpStatusCode.Forbidden, visitor, RoleNames.Visitor);
             await Expect(HttpMethod.Post, "/api/question-bank/questions/1/review", HttpStatusCode.Forbidden, staff, RoleNames.MuseumStaff, new ReviewQuestionRequest(true, null));

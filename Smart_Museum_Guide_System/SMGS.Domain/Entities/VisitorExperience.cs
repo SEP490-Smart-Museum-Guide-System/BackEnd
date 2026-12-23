@@ -1,5 +1,7 @@
 using SMGS.Domain.Constants;
 
+using System.ComponentModel.DataAnnotations.Schema;
+
 namespace SMGS.Domain.Entities;
 
 public class Tour
@@ -97,6 +99,8 @@ public class Quiz
     public Guid CreatedBy { get; set; }
     public int QuestionsPerAttempt { get; set; } = 5;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    [NotMapped]
+    public string LanguageCode { get; set; } = "vi";
     public ICollection<QuizQuestion> Questions { get; set; } = new List<QuizQuestion>();
 }
 public class QuizQuestion
@@ -115,6 +119,12 @@ public class DailyQuizEntry
     public DateOnly EntryDate { get; set; }
     public string Status { get; set; } = "pending";
     public DateTime CreatedAt { get; set; }
+    [NotMapped]
+    public string LanguageCode { get; set; } = "vi";
+    [NotMapped]
+    public string? QuizTitle { get; set; }
+    [NotMapped]
+    public int QuestionsPerAttempt { get; set; }
 }
 public class QuizAttempt
 {

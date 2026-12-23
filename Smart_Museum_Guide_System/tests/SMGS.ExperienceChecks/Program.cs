@@ -42,6 +42,11 @@ foreach (var c in new[] { typeof(RecognitionController), typeof(VisitorNavigatio
 Check(typeof(QuestionBankController).GetMethod("Review")!.GetCustomAttribute<AuthorizeAttribute>()!.Roles == RoleNames.Admin + "," + RoleNames.Curator, "Review is curator/admin only");
 Check(typeof(GamificationController).GetMethod("Create")!.GetCustomAttribute<AuthorizeAttribute>()!.Roles == RoleNames.Admin, "Only admin configures badges");
 Check(DailyQuizService.LocalDate(new DateTime(2026, 11, 1, 17, 0, 0, DateTimeKind.Utc), "Asia/Ho_Chi_Minh") == new DateOnly(2026, 11, 2), "Vietnam day boundary");
+Check(DailyQuizService.NormalizeLanguage("vi") == "vi" && DailyQuizService.NormalizeLanguage("vi-VN") == "vi", "Vietnamese language normalization");
+Check(DailyQuizService.NormalizeLanguage("en") == "en" && DailyQuizService.NormalizeLanguage("en-US") == "en", "English language normalization");
+Check(DailyQuizService.NormalizeLanguage("fr") is null && DailyQuizService.NormalizeLanguage(" ") is null, "Unsupported quiz language rejected");
+var dailyEntryJson = JsonSerializer.Serialize(new DailyQuizEntry { Id = 1, QuizId = 2, ArtifactId = 3, LanguageCode = "en", QuizTitle = "English Quiz", QuestionsPerAttempt = 5 });
+Check(dailyEntryJson.Contains("\"LanguageCode\":\"en\"") && dailyEntryJson.Contains("\"QuizTitle\":\"English Quiz\""), "DailyQuizEntry serializes languageCode and quizTitle");
 var publicJson = JsonSerializer.Serialize(new AttemptQuestion(1, "Q", [new(1, "A")], null, null, null));
 Check(!publicJson.Contains("IsCorrect\":true"), "No option answer key in visitor contract");
 Console.WriteLine("Experience authorization, time-zone and public-contract checks passed.");
@@ -248,7 +253,25 @@ try {
     await Reject(async () => await Run(db => Attempts(db).StartAsync(new(todayEntry.Id), visitor)), 403);
     await Reject(async () => await Run(db => Attempts(db).GetResultsAsync(activeToday.Id, visitor)), 403);
     a.AccessLevel = "free"; await setup.SaveChangesAsync();
-    Console.WriteLine("Experience database checks passed: scope, tour/free visits, QR concurrency, published routing, quiz ownership, scoring/reset, rewards and day rollover.");
+    var enQids = new List<int>();
+    for (var i = 0; i < 2; i++) {
+        var eq = await Run(db => new QuestionBankService(db, clock).CreateAsync(a.Id, new("English question " + i, "English explanation", "en", [new("Right", true), new("Wrong", false)]), staff, false));
+        await Run(db => new QuestionBankService(db, clock).ReviewQuestionAsync(eq.Id, new(true, null), curator, false)); enQids.Add(eq.Id);
+    }
+    await Reject(async () => await Run(db => new QuestionBankService(db, clock).CreateQuizAsync(a.Id, new("Mixed quiz", [qids[0], enQids[0]], 2), staff, false)), 400);
+    var enQuiz = await Run(db => new QuestionBankService(db, clock).CreateQuizAsync(a.Id, new("English Quiz", enQids.ToArray(), 2), staff, false));
+    Check(enQuiz.LanguageCode == "en", "Created English quiz reports languageCode 'en'");
+    await Run(db => new QuestionBankService(db, clock).PublishQuizAsync(enQuiz.Id, curator, false));
+    var listedQuizzes = await Run(db => new QuestionBankService(db, clock).ListQuizzesAsync(a.Id, staff, false));
+    Check(listedQuizzes.Any(x => x.Id == quiz.Id && x.LanguageCode == "vi") && listedQuizzes.Any(x => x.Id == enQuiz.Id && x.LanguageCode == "en"), "ListQuizzesAsync labels VI and EN quiz sets separately");
+    await Run(db => Recognition(db).RecordQrAsync(new(a.QrCode!, null, Guid.NewGuid()), visitor));
+    var viToday = await Run(db => new DailyQuizService(db, clock, options).GetTodayAsync(visitor, "vi"));
+    var enToday = await Run(db => new DailyQuizService(db, clock, options).GetTodayAsync(visitor, "en"));
+    Check(viToday.Count == 1 && viToday[0].QuizId == quiz.Id && viToday[0].LanguageCode == "vi" && viToday[0].QuizTitle == "Quiz", "Vietnamese visitor sees only Vietnamese quiz set");
+    Check(enToday.Count == 1 && enToday[0].QuizId == enQuiz.Id && enToday[0].LanguageCode == "en" && enToday[0].QuizTitle == "English Quiz", "English visitor sees only English quiz set");
+    var enAttempt = await Run(db => Attempts(db).StartAsync(new(enToday[0].Id), visitor));
+    Check(enAttempt.LanguageCode == "en" && enAttempt.QuizTitle == "English Quiz" && enAttempt.Questions.All(q => q.Content.StartsWith("English question")), "English attempt serves only English questions");
+    Console.WriteLine("Experience database checks passed: scope, tour/free visits, QR concurrency, published routing, quiz ownership, bilingual VI/EN quiz separation, scoring/reset, rewards and day rollover.");
 }
 finally {
     setup.ChangeTracker.Clear();

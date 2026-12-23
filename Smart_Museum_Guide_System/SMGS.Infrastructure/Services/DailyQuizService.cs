@@ -21,10 +21,52 @@ public class DailyQuizService(ApplicationDbContext db, TimeProvider clock, IOpti
         foreach (var id in quizzes.Except(existing)) db.Add(new DailyQuizEntry { UserId = r.UserId, QuizId = id, ArtifactId = r.ArtifactId.Value,
             RecognitionId = r.Id, VisitId = r.VisitId, EntryDate = date, CreatedAt = r.RecognizedAt });
     }
-    public async Task<IReadOnlyList<DailyQuizEntry>> GetTodayAsync(Guid user)
+    public static string? NormalizeLanguage(string? languageCode)
+    {
+        if (string.IsNullOrWhiteSpace(languageCode)) return null;
+        var primary = languageCode.Trim().Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        if (string.Equals(primary, "en", StringComparison.OrdinalIgnoreCase)) return "en";
+        if (string.Equals(primary, "vi", StringComparison.OrdinalIgnoreCase)) return "vi";
+        return null;
+    }
+
+    public async Task<IReadOnlyList<DailyQuizEntry>> GetTodayAsync(Guid user, string? languageCode = null)
     {
         var date = LocalDate(clock.GetUtcNow().UtcDateTime, options.Value.TimeZoneId);
-        return await db.Set<DailyQuizEntry>().AsNoTracking().Where(x => x.UserId == user && x.EntryDate == date).OrderBy(x => x.Id).ToListAsync();
+        var entries = await db.Set<DailyQuizEntry>().AsNoTracking()
+            .Where(x => x.UserId == user && x.EntryDate == date)
+            .OrderBy(x => x.Id)
+            .ToListAsync();
+        if (entries.Count == 0) return entries;
+
+        var quizIds = entries.Select(e => e.QuizId).Distinct().ToArray();
+        var quizMeta = await db.Set<Quiz>().AsNoTracking()
+            .Where(q => quizIds.Contains(q.Id))
+            .Select(q => new { q.Id, q.Title, q.QuestionsPerAttempt })
+            .ToDictionaryAsync(q => q.Id);
+        var quizLangPairs = await (
+            from qq in db.Set<QuizQuestion>().AsNoTracking()
+            join q in db.Set<Question>().AsNoTracking() on qq.QuestionId equals q.Id
+            where quizIds.Contains(qq.QuizId)
+            group q.LanguageCode by qq.QuizId into g
+            select new { QuizId = g.Key, LanguageCode = g.Min() }
+        ).ToDictionaryAsync(x => x.QuizId, x => NormalizeLanguage(x.LanguageCode) ?? "vi");
+
+        foreach (var entry in entries)
+        {
+            entry.LanguageCode = quizLangPairs.GetValueOrDefault(entry.QuizId, "vi");
+            if (quizMeta.TryGetValue(entry.QuizId, out var meta))
+            {
+                entry.QuizTitle = meta.Title;
+                entry.QuestionsPerAttempt = meta.QuestionsPerAttempt;
+            }
+        }
+
+        var filterLang = NormalizeLanguage(languageCode);
+        if (filterLang is null) return entries;
+        return entries
+            .Where(e => string.Equals(e.LanguageCode, filterLang, StringComparison.OrdinalIgnoreCase))
+            .ToList();
     }
     public async Task SetDeferredAsync(long id, bool deferred, Guid user)
     {

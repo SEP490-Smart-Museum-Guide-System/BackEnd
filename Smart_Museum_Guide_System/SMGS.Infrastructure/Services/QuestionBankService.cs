@@ -11,14 +11,14 @@ public class QuestionBankService(ApplicationDbContext db, TimeProvider clock) : 
     private static void Validate(QuestionRequest r)
     {
         if (string.IsNullOrWhiteSpace(r.Content) || r.Content.Length > 4000 || r.Explanation is null || r.Explanation.Length > 4000 ||
-            string.IsNullOrWhiteSpace(r.LanguageCode) || r.LanguageCode.Length > 35 || r.Options is null || r.Options.Length is < 2 or > 6 ||
+            DailyQuizService.NormalizeLanguage(r.LanguageCode) is null || r.Options is null || r.Options.Length is < 2 or > 6 ||
             r.Options.Any(x => x is null || string.IsNullOrWhiteSpace(x.Content) || x.Content.Length > 1000) ||
             r.Options.Count(x => x.IsCorrect) != 1 || r.Options.Select(x => x.Content.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != r.Options.Length)
-            throw new ExperienceException("Câu hỏi cần 2–6 lựa chọn khác nhau, đúng một đáp án đúng.");
+            throw new ExperienceException("Câu hỏi cần ngôn ngữ Tiếng Việt (vi) hoặc Tiếng Anh (en), 2–6 lựa chọn khác nhau và đúng một đáp án đúng.");
     }
     private static void Assign(Question q, QuestionRequest r)
     {
-        q.Content = r.Content.Trim(); q.Explanation = r.Explanation.Trim(); q.LanguageCode = r.LanguageCode.Trim().ToLowerInvariant(); q.Status = "draft";
+        q.Content = r.Content.Trim(); q.Explanation = r.Explanation.Trim(); q.LanguageCode = DailyQuizService.NormalizeLanguage(r.LanguageCode) ?? "vi"; q.Status = "draft";
         q.ReviewedBy = null; q.ReviewedAt = null; q.ReviewNote = null;
         q.Options = r.Options.Select((o, i) => new QuestionOption { Content = o.Content.Trim(), IsCorrect = o.IsCorrect, OrderNo = i + 1 }).ToList();
     }
@@ -62,10 +62,11 @@ public class QuestionBankService(ApplicationDbContext db, TimeProvider clock) : 
             request.QuestionIds.Distinct().Count() != request.QuestionIds.Length || request.QuestionsPerAttempt is < 1 or > 20 || request.QuestionsPerAttempt > request.QuestionIds.Length)
             throw new ExperienceException("Danh sách câu hỏi và số câu mỗi lượt không hợp lệ.");
         var qs = await db.Set<Question>().Where(q => request.QuestionIds.Contains(q.Id)).ToListAsync();
-        if (qs.Count != request.QuestionIds.Length || qs.Any(q => q.ArtifactId != artifactId || q.Status != "approved") || qs.Select(q => q.LanguageCode).Distinct().Count() != 1)
-            throw new ExperienceException("Quiz chỉ dùng câu hỏi đã duyệt, cùng hiện vật và ngôn ngữ.");
+        var langs = qs.Select(q => DailyQuizService.NormalizeLanguage(q.LanguageCode) ?? q.LanguageCode.Trim().ToLowerInvariant()).Distinct().ToList();
+        if (qs.Count != request.QuestionIds.Length || qs.Any(q => q.ArtifactId != artifactId || q.Status != "approved") || langs.Count != 1)
+            throw new ExperienceException("Quiz chỉ dùng câu hỏi đã duyệt, cùng hiện vật và cùng một ngôn ngữ (Tiếng Việt hoặc Tiếng Anh).");
         var quiz = new Quiz { ArtifactId = artifactId, Title = request.Title.Trim(), CreatedBy = user, QuestionsPerAttempt = request.QuestionsPerAttempt,
-            CreatedAt = clock.GetUtcNow().UtcDateTime, Questions = request.QuestionIds.Select(id => new QuizQuestion { QuestionId = id }).ToList() };
+            CreatedAt = clock.GetUtcNow().UtcDateTime, LanguageCode = langs[0], Questions = request.QuestionIds.Select(id => new QuizQuestion { QuestionId = id }).ToList() };
         db.Add(quiz); await db.SaveChangesAsync(); return quiz;
     }
     public async Task<Quiz> PublishQuizAsync(int id, Guid user, bool admin)
@@ -75,13 +76,30 @@ public class QuestionBankService(ApplicationDbContext db, TimeProvider clock) : 
             ?? throw new ExperienceException("Không tìm thấy quiz.", 404);
         await ExperienceAccess.Artifact(db, quiz.ArtifactId, user, admin); await db.Entry(quiz).Collection(x => x.Questions).LoadAsync();
         var ids = quiz.Questions.Select(x => x.QuestionId).ToArray();
-        if (ids.Length < quiz.QuestionsPerAttempt || await db.Set<Question>().CountAsync(q => ids.Contains(q.Id) && q.Status == "approved" && q.ArtifactId == quiz.ArtifactId) != ids.Length)
-            throw new ExperienceException("Quiz chưa đủ câu hỏi hợp lệ.", 409);
-        quiz.Status = "published"; await db.SaveChangesAsync(); await tx.CommitAsync(); return quiz;
+        var validLangs = await db.Set<Question>()
+            .Where(q => ids.Contains(q.Id) && q.Status == "approved" && q.ArtifactId == quiz.ArtifactId)
+            .Select(q => q.LanguageCode)
+            .ToListAsync();
+        var distinctLangs = validLangs.Select(x => DailyQuizService.NormalizeLanguage(x) ?? x.Trim().ToLowerInvariant()).Distinct().ToList();
+        if (ids.Length < quiz.QuestionsPerAttempt || validLangs.Count != ids.Length || distinctLangs.Count != 1)
+            throw new ExperienceException("Quiz chưa đủ câu hỏi hợp lệ cùng một ngôn ngữ.", 409);
+        quiz.Status = "published"; quiz.LanguageCode = distinctLangs[0]; await db.SaveChangesAsync(); await tx.CommitAsync(); return quiz;
     }
     public async Task<IReadOnlyList<Quiz>> ListQuizzesAsync(int artifactId, Guid user, bool admin)
     {
         await ExperienceAccess.Artifact(db, artifactId, user, admin);
-        return await db.Set<Quiz>().AsNoTracking().Where(q => q.ArtifactId == artifactId).OrderByDescending(q => q.Id).Take(100).Include(q => q.Questions).ToListAsync();
+        var quizzes = await db.Set<Quiz>().AsNoTracking().Where(q => q.ArtifactId == artifactId).OrderByDescending(q => q.Id).Take(100).Include(q => q.Questions).ToListAsync();
+        if (quizzes.Count == 0) return quizzes;
+        var quizIds = quizzes.Select(q => q.Id).ToArray();
+        var langs = await (
+            from qq in db.Set<QuizQuestion>().AsNoTracking()
+            join q in db.Set<Question>().AsNoTracking() on qq.QuestionId equals q.Id
+            where quizIds.Contains(qq.QuizId)
+            group q.LanguageCode by qq.QuizId into g
+            select new { QuizId = g.Key, LanguageCode = g.Min() }
+        ).ToDictionaryAsync(x => x.QuizId, x => DailyQuizService.NormalizeLanguage(x.LanguageCode) ?? "vi");
+        foreach (var quiz in quizzes)
+            quiz.LanguageCode = langs.GetValueOrDefault(quiz.Id, "vi");
+        return quizzes;
     }
 }

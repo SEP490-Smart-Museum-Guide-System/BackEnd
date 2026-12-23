@@ -98,11 +98,18 @@ public class QuizAttemptService(ApplicationDbContext db, IGamificationService re
     {
         var ids = a.Answers.Select(x => x.QuestionId).ToArray();
         var questions = await db.Set<Question>().AsNoTracking().Where(q => ids.Contains(q.Id)).Include(q => q.Options).ToDictionaryAsync(q => q.Id);
+        var quizTitle = await db.Set<Quiz>().AsNoTracking().Where(q => q.Id == a.QuizId).Select(q => q.Title).FirstOrDefaultAsync();
+        var lang = DailyQuizService.NormalizeLanguage(questions.Values.FirstOrDefault()?.LanguageCode) ?? "vi";
         return new(a.Id, a.DailyEntryId, a.Status, a.TotalQuestions, a.CorrectCount, a.Score, a.StartedAt, a.CompletedAt,
             a.Answers.OrderBy(x => x.OrderNo).Select(answer => {
                 var q = questions[answer.QuestionId];
                 return new AttemptQuestion(q.Id, q.Content, q.Options.OrderBy(o => o.OrderNo).Select(o => new PublicOption(o.Id, o.Content)).ToList(),
                     answer.SelectedOptionId, answer.AnsweredAt is null ? null : answer.IsCorrect, answer.AnsweredAt is null ? null : q.Explanation);
-            }).ToList()) { PointsEarned = a.Answers.Sum(answer => answer.Points) };
+            }).ToList())
+        {
+            PointsEarned = a.Answers.Sum(answer => answer.Points),
+            LanguageCode = lang,
+            QuizTitle = quizTitle,
+        };
     }
 }
