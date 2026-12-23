@@ -235,16 +235,26 @@ public class StaffAiDraftJobService(
                         StaffAiSourceQuestion[]? sourceBatch = null;
                         if (code == "en" && state.ViQuizSources.Count > 0)
                         {
-                            var usedEnQuotes = new HashSet<string>(
-                                state.EvidenceByLanguage.GetValueOrDefault("en", [])
-                                    .Where(q => !string.IsNullOrWhiteSpace(q))
-                                    .Select(q => q.Trim()),
-                                StringComparer.OrdinalIgnoreCase);
-                            var untranslated = state.ViQuizSources
-                                .Where(q => string.IsNullOrWhiteSpace(q.EvidenceQuote) || !usedEnQuotes.Contains(q.EvidenceQuote.Trim()))
-                                .Take(batchCount)
-                                .ToArray();
-                            if (untranslated.Length > 0) sourceBatch = untranslated;
+                            var usedQuoteCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                            foreach (var q in state.EvidenceByLanguage.GetValueOrDefault("en", []))
+                            {
+                                var trimmed = q?.Trim();
+                                if (string.IsNullOrWhiteSpace(trimmed)) continue;
+                                usedQuoteCounts[trimmed] = usedQuoteCounts.GetValueOrDefault(trimmed) + 1;
+                            }
+                            var untranslatedList = new List<StaffAiSourceQuestion>();
+                            foreach (var q in state.ViQuizSources)
+                            {
+                                var trimmed = q.EvidenceQuote?.Trim();
+                                if (!string.IsNullOrWhiteSpace(trimmed) && usedQuoteCounts.GetValueOrDefault(trimmed) > 0)
+                                {
+                                    usedQuoteCounts[trimmed]--;
+                                    continue;
+                                }
+                                untranslatedList.Add(q);
+                                if (untranslatedList.Count >= batchCount) break;
+                            }
+                            if (untranslatedList.Count > 0) sourceBatch = untranslatedList.ToArray();
                         }
                         if (code == "en" && languages.Contains("vi") && sourceBatch is null && viDraftCount < request.Count)
                             break;
@@ -445,11 +455,11 @@ public class StaffAiDraftJobService(
                 await Task.Delay(TimeSpan.FromSeconds(waitSeconds), token);
                 continue;
             }
-            if (isTransient && transientRetries < 2)
+            if (isTransient && transientRetries < 1)
             {
                 transientRetries++;
                 await UpdateJobAsync(db, jobId, "running", 3,
-                    $"Kết nối tạo {label} gặp lỗi tạm thời; thử lại lần {transientRetries}/2…", "", state, null, token);
+                    $"Kết nối tạo {label} gặp lỗi tạm thời; thử lại lần {transientRetries}/1…", "", state, null, token);
                 await Task.Delay(TimeSpan.FromMilliseconds(transientRetries * 1200), token);
                 continue;
             }

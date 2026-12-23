@@ -51,11 +51,22 @@ public class LocalStaffAiModel(HttpClient http, IOptionsMonitor<GuideModelOption
                 var errorCode = response.Headers.TryGetValues("X-AI-Error-Code", out var codes)
                     ? codes.FirstOrDefault()
                     : null;
-                var detail = await ReadSafeDetail(response, cancellationToken);
+                var rawDetail = await ReadSafeDetail(response, cancellationToken);
+                var hasInternalPromptToken = rawDetail is not null
+                    && (rawDetail.Contains("TARGET_EVIDENCE", StringComparison.Ordinal)
+                        || rawDetail.Contains("ANSWER_HINT", StringComparison.Ordinal)
+                        || rawDetail.Contains("DISTRACTOR_CHOICES", StringComparison.Ordinal)
+                        || rawDetail.Contains("EXPECTED_ANSWER", StringComparison.Ordinal));
+                var detail = hasInternalPromptToken
+                    ? "AI chưa tạo thêm được câu hỏi bám sát đoạn tư liệu hiện có. Hãy kiểm tra hoặc bổ sung thêm tư liệu rồi thử lại."
+                    : rawDetail;
+                var isDraftRejection = string.Equals(errorCode, "MODEL_DRAFT_REJECTED", StringComparison.Ordinal)
+                    || hasInternalPromptToken
+                    || (rawDetail is not null && rawDetail.Contains("chưa có đáp án được hỗ trợ", StringComparison.OrdinalIgnoreCase));
                 // A rejected model draft is a content/validation result, not a
                 // connection failure. Do not make the browser retry the same
                 // rejected prompt as though the Space were temporarily offline.
-                if (string.Equals(errorCode, "MODEL_DRAFT_REJECTED", StringComparison.Ordinal))
+                if (isDraftRejection)
                     throw new GuideException(detail ?? "Model chưa trả bản nháp đúng cấu trúc và trích dẫn. Hãy kiểm tra tư liệu rồi tạo lại.", 422);
                 throw new GuideException(detail ?? "Hàng đợi AI chưa trả kết quả hợp lệ. Vui lòng thử lại sau.", 502);
             }
