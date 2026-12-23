@@ -165,7 +165,8 @@ public record MuseumCurationPipelineDto(
     int DraftQuestionsCount,
     int ApprovedQuestionsCount,
     int RejectedQuestionsCount,
-    int PublishedQuizzesCount);
+    int PublishedQuizzesCount,
+    int PublishedToursCount = 0);
 
 public record MuseumVisitsAndEngagementDto(
     int TotalVisits,

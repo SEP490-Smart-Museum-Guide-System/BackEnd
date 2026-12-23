@@ -542,6 +542,12 @@ public class DashboardService(
                                            where qz.Status == "published"
                                            select qz.Id).CountAsync(cancellationToken);
 
+        var publishedToursCount = await db.Tours.AsNoTracking()
+            .CountAsync(t => t.MuseumId == museumId
+                && t.OperationalStatus == TourOperationalStatuses.Active
+                && t.Versions.Any(v => v.Status == TourVersionStatuses.Approved && (!v.PublicAt.HasValue || v.PublicAt.Value <= now)),
+                cancellationToken);
+
         var curation = new MuseumCurationPipelineDto(
             ContentCount(ContentStatuses.PendingReview),
             ContentCount(ContentStatuses.Published),
@@ -553,7 +559,8 @@ public class DashboardService(
             QuestionCount("draft"),
             QuestionCount("approved"),
             QuestionCount("rejected"),
-            publishedQuizzesCount);
+            publishedQuizzesCount,
+            publishedToursCount);
 
         // 3. Visits & Engagement
         var visitsQuery = db.Visits.AsNoTracking().Where(v => v.MuseumId == museumId);

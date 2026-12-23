@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations.Schema;
+
 namespace SMGS.Domain.Entities;
 
 public class AuditEvent
@@ -15,4 +17,7 @@ public class AuditEvent
     public string Outcome { get; set; } = "";
     public string? Before { get; set; }
     public string? After { get; set; }
+
+    [NotMapped]
+    public string? TargetDisplayName { get; set; }
 }
