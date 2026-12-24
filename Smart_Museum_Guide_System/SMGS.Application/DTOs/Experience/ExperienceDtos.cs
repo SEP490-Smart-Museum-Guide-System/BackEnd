@@ -10,7 +10,7 @@ public record UpdateTourRequest([Range(1, int.MaxValue)] int Revision, [Required
 public record CreateTourVersionRequest(int? CopyFromVersionId, TourRequest? Content);
 public record ApproveTourVersionRequest(DateTime? PublicAt, [StringLength(1000)] string? Note);
 public record RejectTourVersionRequest([Required, StringLength(1000)] string Note);
-public record WithdrawTourVersionRequest([Required, StringLength(1000)] string Reason, bool StopActiveVisits = false);
+public record WithdrawTourVersionRequest([Required, StringLength(1000)] string Reason, bool StopActiveVisits = true);
 public record UpdateTourOperationalStatusRequest([Required, StringLength(20)] string OperationalStatus, [StringLength(1000)] string? Reason = null, bool StopActiveVisits = false);
 public record AffectedTourInfoDto(int TourId, string Title, int VersionNo, int ActiveVisitCount);
 public record ArtifactTourImpactDto(int ArtifactId, string ArtifactName, int AffectedTourCount, int ActiveVisitCount, IReadOnlyList<AffectedTourInfoDto> AffectedTours);

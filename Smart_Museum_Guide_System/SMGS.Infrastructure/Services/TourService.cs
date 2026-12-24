@@ -998,6 +998,11 @@ public class TourService(
             .SingleAsync();
 
         await ExperienceAccess.Museum(db, tour.MuseumId, curator, admin);
+        if (tour.OperationalStatus == TourOperationalStatuses.Archived)
+        {
+            throw new ExperienceException("Tuyến đang ở trạng thái Đã lưu trữ. Hãy khôi phục tuyến trước khi thu hồi phiên bản.", 409);
+        }
+
         await db.Entry(version).Collection(v => v.Items).LoadAsync();
 
         var now = UtcNow;
@@ -1073,8 +1078,10 @@ public class TourService(
             foreach (var av in activeVisits)
             {
                 var body = request.StopActiveVisits
-                    ? $"Hành trình \"{version.Title}\" (v{version.VersionNo}) bạn đang tham quan đã được bảo tàng tạm dừng do thu hồi phiên bản ({version.WithdrawReason}). Bạn có thể bắt đầu hành trình khác."
-                    : $"Phiên bản v{version.VersionNo} của hành trình \"{version.Title}\" đã được bảo tàng thu hồi với khách mới; bạn vẫn có thể hoàn thành lượt tham quan hiện tại.";
+                    ? (fallbackPublic is not null
+                        ? $"Hành trình \"{version.Title}\" bạn đang tham quan đã được bảo tàng tạm dừng do thu hồi nội dung ({version.WithdrawReason}). Bạn có thể chuyển sang bản đang công khai hiện tại để tiếp tục khám phá."
+                        : $"Hành trình \"{version.Title}\" bạn đang tham quan đã được bảo tàng tạm dừng do thu hồi nội dung ({version.WithdrawReason}). Bạn có thể chọn một hành trình khác tại bảo tàng (vé của bạn vẫn còn hiệu lực).")
+                    : $"Hành trình \"{version.Title}\" đã được bảo tàng thu hồi với lượt mới; bạn vẫn có thể hoàn thành lượt tham quan hiện tại.";
                 await notifications.NotifyUserAsync(
                     av.VisitorId,
                     NotificationTypes.TourWithdrawn,
