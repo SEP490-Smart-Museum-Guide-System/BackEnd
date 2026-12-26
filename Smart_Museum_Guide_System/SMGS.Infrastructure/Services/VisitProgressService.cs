@@ -17,6 +17,14 @@ namespace SMGS.Infrastructure.Services;
 public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, IGamificationService rewards, IPersonalizedTourService? personal = null) : IVisitProgressService
 {
     public const int DefaultStaleVisitTimeoutHours = 24;
+    private static readonly TimeZoneInfo VisitTimeZone = TimeZoneInfo.FindSystemTimeZoneById(
+        OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Ho_Chi_Minh");
+
+    private static DateTime LocalDayStartUtc(DateTime utcNow)
+    {
+        var localDate = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utcNow, DateTimeKind.Utc), VisitTimeZone).Date;
+        return TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(localDate, DateTimeKind.Unspecified), VisitTimeZone);
+    }
 
     /// <summary>
     /// Tự động chuyển các lượt tham quan đang InProgress nhưng bị khách bỏ dở (quá hạn 1 ngày không quét QR
@@ -542,10 +550,29 @@ public class VisitProgressService(ApplicationDbContext db, TimeProvider clock, I
         var result = Map(visit, versionNo);
         if (visit.TourId.HasValue || visit.PersonalizedTourId.HasValue)
         {
-            var previouslyCompleted = await db.Set<Visit>().AnyAsync(v => v.VisitorId == user &&
-                v.Id != visitId && v.Status == VisitStatus.Completed && v.TourId == visit.TourId &&
-                v.PersonalizedTourId == visit.PersonalizedTourId);
-            if (!previouslyCompleted) result.PointsAwarded = await rewards.AwardTourAsync(user, visitId);
+            bool alreadyRewarded;
+            if (visit.TourId.HasValue)
+            {
+                alreadyRewarded = await db.Set<Visit>().AnyAsync(v =>
+                    v.VisitorId == user &&
+                    v.Id != visitId &&
+                    v.Status == VisitStatus.Completed &&
+                    v.TourId == visit.TourId);
+            }
+            else
+            {
+                // Chống cày điểm vô hạn qua Tour AI 1 điểm: tối đa 1 lần nhận thưởng Tour AI / bảo tàng / ngày
+                // và không thưởng lặp lại cho cùng một kế hoạch cá nhân hóa.
+                var dayStartUtc = LocalDayStartUtc(now);
+                alreadyRewarded = await db.Set<Visit>().AnyAsync(v =>
+                    v.VisitorId == user &&
+                    v.Id != visitId &&
+                    v.Status == VisitStatus.Completed &&
+                    v.PersonalizedTourId != null &&
+                    (v.PersonalizedTourId == visit.PersonalizedTourId ||
+                     (v.MuseumId == visit.MuseumId && v.CompletedAt >= dayStartUtc)));
+            }
+            if (!alreadyRewarded) result.PointsAwarded = await rewards.AwardTourAsync(user, visitId);
             var badges = await rewards.EvaluateBadgesAsync(user);
             result.NewBadges = badges.Select(b => new EarnedBadge(b.Id, b.Name)).ToList();
             await db.SaveChangesAsync();

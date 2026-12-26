@@ -25,14 +25,35 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
 
     private async Task<List<PersonalTourCandidate>> Candidates(int museumId, Guid user, CancellationToken ct)
     {
-        var versions = await db.ArtifactContentVersions.AsNoTracking().Include(v => v.Content).ThenInclude(c => c.Artifact)
-            .Where(v => v.IsCurrent && v.Status == ContentStatuses.Published && v.Content.LanguageCode == "vi" &&
+        var preferEn = string.Equals(
+            System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName,
+            "en",
+            StringComparison.OrdinalIgnoreCase);
+
+        var rawVersions = await db.ArtifactContentVersions.AsNoTracking()
+            .Include(v => v.Content)
+                .ThenInclude(c => c.Artifact)
+                    .ThenInclude(a => a.Translations)
+            .Where(v => v.IsCurrent && v.Status == ContentStatuses.Published &&
+                (v.Content.LanguageCode == "vi" || (preferEn && v.Content.LanguageCode == "en")) &&
                 v.Content.Artifact.MuseumId == museumId && v.Content.Artifact.IsActive)
-            .OrderBy(v => v.Content.ArtifactId).Take(501).ToListAsync(ct);
+            .OrderBy(v => v.Content.ArtifactId)
+            .Take(1002)
+            .ToListAsync(ct);
+
+        var versions = rawVersions
+            .GroupBy(v => v.Content.ArtifactId)
+            .Select(g => preferEn
+                ? (g.FirstOrDefault(v => string.Equals(v.Content.LanguageCode, "en", StringComparison.OrdinalIgnoreCase))
+                   ?? g.First())
+                : g.First())
+            .OrderBy(v => v.Content.ArtifactId)
+            .ToList();
+
         if (versions.Count > 500) throw new ExperienceException("Bộ sưu tập quá lớn cho lần gợi ý này. Vui lòng liên hệ bảo tàng để dùng tour có sẵn.", 422);
         var ids = versions.Select(v => v.Content.ArtifactId).ToArray();
         var topics = await db.ArtifactTopics.AsNoTracking().Where(t => ids.Contains(t.ArtifactId) && t.Topic.IsActive)
-            .Select(t => new { t.ArtifactId, Name = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? t.Topic.NameEn ?? t.Topic.Name : t.Topic.Name }).ToListAsync(ct);
+            .Select(t => new { t.ArtifactId, Name = preferEn ? t.Topic.NameEn ?? t.Topic.Name : t.Topic.Name }).ToListAsync(ct);
         var galleryIds = versions.Select(v => v.Content.Artifact.GalleryId).OfType<int>().Distinct().ToArray();
         var galleries = await db.Galleries.AsNoTracking().Where(g => galleryIds.Contains(g.Id)).ToDictionaryAsync(g => g.Id, ct);
         var result = new List<PersonalTourCandidate>();
@@ -44,9 +65,13 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
             var words = Regex.Matches((v.NarrationText ?? v.Description), @"\S+").Count;
             // Estimate only. No pixel-to-meter conversion or fabricated location.
             var minutes = Math.Clamp(Math.Ceiling(words / 110.0) + 3, 4, 12);
-            result.Add(new(a.Id, v.Id, museumId, a.Name, v.Title, v.Description[..Math.Min(v.Description.Length, 2000)],
+            var artifactName = preferEn
+                ? a.Translations.FirstOrDefault(t => string.Equals(t.LanguageCode, "en", StringComparison.OrdinalIgnoreCase))?.Name ?? a.Name
+                : a.Name;
+            var fallbackGallery = preferEn ? "Gallery info unavailable" : "Chưa có thông tin phòng";
+            result.Add(new(a.Id, v.Id, museumId, artifactName, v.Title, v.Description[..Math.Min(v.Description.Length, 2000)],
                 topics.Where(t => t.ArtifactId == a.Id).Select(t => t.Name).ToArray(), a.GalleryId,
-                gallery?.Name ?? "Chưa có thông tin phòng", gallery?.FloorId, minutes));
+                gallery?.Name ?? fallbackGallery, gallery?.FloorId, minutes));
         }
         return result;
     }
@@ -62,12 +87,18 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
         if (!await CommerceService.HasActiveDigitalPassAsync(db, museum.Id, user, clock.GetUtcNow().UtcDateTime, ct))
             throw new ExperienceException(CommerceService.TourPassRequiredMessage, 403);
         var interests = request.Interests.Select(i => i.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var preferEn = string.Equals(
+            System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName,
+            "en",
+            StringComparison.OrdinalIgnoreCase);
         var candidates = await Candidates(museum.Id, user, ct);
         TourModelResult result;
         try
         {
             result = candidates.Count == 0 ? new TourModelResult("content-tfidf-v1", 0, false,
-                "Chưa có hiện vật có nội dung tiếng Việt đã xuất bản phù hợp quyền truy cập của bạn.", []) :
+                preferEn
+                    ? "No published exhibits matching your pass access are available yet."
+                    : "Chưa có hiện vật có nội dung đã xuất bản phù hợp quyền truy cập của bạn.", []) :
                 await model.Recommend(new(museum.Id, request.AvailableMinutes, interests, request.MaxStops, candidates), ct);
             ValidateModel(result, candidates, request);
         }
@@ -188,7 +219,8 @@ public class PersonalizedTourService(ApplicationDbContext db, IPersonalizedTourM
                 throw new ExperienceException($"Hiện vật \"{artifact?.Name ?? stop.Name}\" trong lộ trình đang tạm ngừng trưng bày ({reason}). Hãy tạo hành trình mới.", 409);
             }
             var available = await db.ArtifactContentVersions.AnyAsync(v => v.Content.ArtifactId == stop.ArtifactId &&
-                v.Content.Artifact.MuseumId == plan.MuseumId && v.Content.Artifact.IsActive && v.Content.LanguageCode == "vi" &&
+                v.Content.Artifact.MuseumId == plan.MuseumId && v.Content.Artifact.IsActive &&
+                (v.Content.LanguageCode == "vi" || v.Content.LanguageCode == "en") &&
                 v.IsCurrent && v.Status == ContentStatuses.Published && (!sameVersion || v.Id == stop.ContentVersionId), ct);
             if (!available || !await commerce.CanReadArtifact(stop.ArtifactId, user))
                 throw new ExperienceException("Một điểm dừng đã thay đổi nội dung hoặc quyền truy cập. Hãy tạo hành trình mới.", 409);

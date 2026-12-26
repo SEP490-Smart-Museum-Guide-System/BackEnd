@@ -1125,6 +1125,16 @@ public class TourService(
             throw new ExperienceException("Chỉ Giám tuyển hoặc Quản trị viên mới được lưu trữ tuyến đã xuất bản.", 403);
         }
 
+        if (tour.OperationalStatus == TourOperationalStatuses.Archived && normalized != TourOperationalStatuses.Archived && hasApproved && !curator && !admin)
+        {
+            throw new ExperienceException("Chỉ Giám tuyển hoặc Quản trị viên mới được khôi phục tuyến đã lưu trữ.", 403);
+        }
+
+        if (normalized == TourOperationalStatuses.Paused && request.StopActiveVisits && !curator && !admin)
+        {
+            throw new ExperienceException("Chỉ Giám tuyển hoặc Quản trị viên mới được dừng trực tiếp lượt khách đang tham quan.", 403);
+        }
+
         var now = UtcNow;
         await VisitProgressService.ExpireStaleVisitsAsync(db, now, tourId: tourId);
         var activeVisits = await db.Visits
